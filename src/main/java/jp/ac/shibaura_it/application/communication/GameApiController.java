@@ -54,6 +54,10 @@ public class GameApiController {
     @Value("${lobby.url:http://localhost:8080}")
     private String lobby_url;
 
+    /** クライアントに知らせる WebSocket の URL の先頭。空ならリクエストのホスト名・ポートから作る */
+    @Value("${app.ws-base-url:}")
+    private String ws_base_url;
+
     @PostMapping
     public ResponseEntity<String> createGame(@RequestBody String body, HttpServletRequest request) {
         String room_code;
@@ -96,13 +100,12 @@ public class GameApiController {
 
         JsonObject res = new JsonObject();
         res.addProperty("roomCode", room_code);
-        res.addProperty("wsUrl", "ws://" + request.getServerName() + ":" + request.getServerPort()
-                + request.getContextPath() + "/game");
+        res.addProperty("wsUrl", buildWsUrl(request));
         return ResponseEntity.status(HttpStatus.CREATED).contentType(JSON_UTF8).body(res.toString());
     }
 
     @GetMapping("/{roomCode}")
-    public ResponseEntity<String> getGame(@PathVariable String room_code) {
+    public ResponseEntity<String> getGame(@PathVariable("roomCode") String room_code) {
         GameControl gc = GameRegistry.find(room_code).orElse(null);
         if (gc == null) {
             return error(HttpStatus.NOT_FOUND, "ゲームがありません");
@@ -113,6 +116,14 @@ public class GameApiController {
         res.addProperty("gameCount", gc.getGame().getGameCount());
         res.addProperty("connected", gc.getConnections().size());
         return ResponseEntity.ok().contentType(JSON_UTF8).body(res.toString());
+    }
+
+    private String buildWsUrl(HttpServletRequest request) {
+        if (ws_base_url != null && !ws_base_url.isBlank()) {
+            String base = ws_base_url.endsWith("/") ? ws_base_url.substring(0, ws_base_url.length() - 1) : ws_base_url;
+            return base + "/game";
+        }
+        return "ws://" + request.getServerName() + ":" + request.getServerPort() + request.getContextPath() + "/game";
     }
 
     private static ResponseEntity<String> error(HttpStatus status, String message) {
