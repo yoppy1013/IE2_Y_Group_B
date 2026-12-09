@@ -9,7 +9,7 @@ import org.springframework.web.socket.server.standard.ServerEndpointExporter;
  * AppCommunication（@ServerEndpoint）を Spring Boot の Tomcat に登録する設定（クラス図にない補助クラス）。
  *
  * プロファイル "app"（ApplicationServerMain で起動したとき）だけ有効。
- * jp.ac.shibaura_it.Main など他のサーバを起動したときに、アプリケーションサーバの機能が混ざらないようにするため。
+ * クライアント管理サーバなど他のサーバを起動したときに、アプリケーションサーバの機能が混ざらないようにするため。
  */
 @Configuration
 @Profile("app")

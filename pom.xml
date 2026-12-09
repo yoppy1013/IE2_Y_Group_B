@@ -18,6 +18,11 @@
     <properties>
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 起動クラス（spring-boot-maven-plugin が jar の Start-Class にするクラス）。
+             起動クラスが複数になると自動検出できず mvn package が失敗するので、ここで明示する。
+             サーバごとに起動クラスを持つ構成なので、既定はアプリケーションサーバ。
+             他のサーバは profiles を追加して切り替える（例: mvn package -Pclient）。 -->
+        <start-class>jp.ac.shibaura_it.application.ApplicationServerMain</start-class>
     </properties>
 
     <dependencies>
