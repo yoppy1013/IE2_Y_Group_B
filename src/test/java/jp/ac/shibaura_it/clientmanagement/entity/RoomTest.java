@@ -1,13 +1,14 @@
 package jp.ac.shibaura_it.clientmanagement.entity;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,7 +25,8 @@ class RoomTest {
     }
 
     @Test
-    void constructor_ホストが最初のメンバーで待機中() {
+    @DisplayName("constructor_ホストが最初のメンバーで待機中")
+    void constructorMakesHostFirstMemberAndWaiting() {
         assertEquals("1234", room.getPassword());
         assertSame(host, room.getHost());
         assertEquals(List.of(host), room.getMembers());
@@ -34,20 +36,23 @@ class RoomTest {
     }
 
     @Test
-    void constructor_ホストのcurrentRoomは変更しない() {
+    @DisplayName("constructor_ホストのcurrentRoomは変更しない")
+    void constructorDoesNotChangeHostCurrentRoom() {
         // current_room の設定は RoomControl が行う（UC004 の 3.3）
         assertNull(host.getCurrentRoom());
     }
 
     @Test
-    void constructor_不正な引数は例外() {
+    @DisplayName("constructor_不正な引数は例外")
+    void constructorRejectsInvalidArguments() {
         assertThrows(IllegalArgumentException.class, () -> new Room("", host));
         assertThrows(IllegalArgumentException.class, () -> new Room(null, host));
         assertThrows(IllegalArgumentException.class, () -> new Room("9999", null));
     }
 
     @Test
-    void addMember_4人まで追加でき5人目は追加しない() {
+    @DisplayName("addMember_4人まで追加でき5人目は追加しない")
+    void addMemberAcceptsUpToFourAndRejectsFifth() {
         for (int i = 1; i <= 3; i++) {
             assertFalse(room.isFull());
             assertTrue(room.addMember(new LoginUser("u" + i, "s" + i)));
@@ -58,21 +63,24 @@ class RoomTest {
     }
 
     @Test
-    void addMember_currentRoomは変更しない() {
+    @DisplayName("addMember_currentRoomは変更しない")
+    void addMemberDoesNotChangeCurrentRoom() {
         LoginUser u = new LoginUser("u1", "s1");
         room.addMember(u);
         assertNull(u.getCurrentRoom());
     }
 
     @Test
-    void addMember_ゲーム中は追加しない() {
+    @DisplayName("addMember_ゲーム中は追加しない")
+    void addMemberRejectsWhileInGame() {
         room.setState(RoomState.IN_GAME);
         assertFalse(room.addMember(new LoginUser("late", "s9")));
         assertEquals(1, room.getMembers().size());
     }
 
     @Test
-    void addMember_すでにメンバーなら追加しない() {
+    @DisplayName("addMember_すでにメンバーなら追加しない")
+    void addMemberRejectsExistingMember() {
         LoginUser u = new LoginUser("u1", "s1");
         assertTrue(room.addMember(u));
         assertFalse(room.addMember(u));
@@ -81,12 +89,14 @@ class RoomTest {
     }
 
     @Test
-    void addMember_nullは例外() {
+    @DisplayName("addMember_nullは例外")
+    void addMemberNullThrows() {
         assertThrows(IllegalArgumentException.class, () -> room.addMember(null));
     }
 
     @Test
-    void removeMember_削除できメンバーでなければfalse() {
+    @DisplayName("removeMember_削除できメンバーでなければfalse")
+    void removeMemberRemovesAndReturnsFalseForNonMember() {
         LoginUser u = new LoginUser("u1", "s1");
         room.addMember(u);
         assertTrue(room.removeMember(u));
@@ -96,7 +106,8 @@ class RoomTest {
     }
 
     @Test
-    void removeMember_満員から1人抜けると再び追加できる() {
+    @DisplayName("removeMember_満員から1人抜けると再び追加できる")
+    void removeMemberFromFullRoomAllowsJoinAgain() {
         LoginUser u1 = new LoginUser("u1", "s1");
         room.addMember(u1);
         room.addMember(new LoginUser("u2", "s2"));
@@ -109,7 +120,8 @@ class RoomTest {
     }
 
     @Test
-    void removeMember_ホストを削除しても解散やホストの変更はしない() {
+    @DisplayName("removeMember_ホストを削除しても解散やホストの変更はしない")
+    void removeMemberOfHostDoesNotDissolveOrChangeHost() {
         // 解散は RoomControl.dissolveRoom が行う。entity は状態を持つだけ
         assertTrue(room.removeMember(host));
         assertSame(host, room.getHost());
@@ -118,7 +130,8 @@ class RoomTest {
     }
 
     @Test
-    void isHost_ホストだけtrue() {
+    @DisplayName("isHost_ホストだけtrue")
+    void isHostTrueOnlyForHost() {
         LoginUser u = new LoginUser("u1", "s1");
         room.addMember(u);
         assertTrue(room.isHost(host));
@@ -129,7 +142,8 @@ class RoomTest {
     }
 
     @Test
-    void setState_ゲーム中と待機中を切り替えられる() {
+    @DisplayName("setState_ゲーム中と待機中を切り替えられる")
+    void setStateSwitchesBetweenInGameAndWaiting() {
         room.setState(RoomState.IN_GAME);
         assertTrue(room.isInGame());
         assertEquals(RoomState.IN_GAME, room.getState());
@@ -139,7 +153,8 @@ class RoomTest {
     }
 
     @Test
-    void getMembers_コピーを返す() {
+    @DisplayName("getMembers_コピーを返す")
+    void getMembersReturnsCopy() {
         List<LoginUser> members = room.getMembers();
         assertThrows(UnsupportedOperationException.class, () -> members.add(new LoginUser("x", "sx")));
         room.addMember(new LoginUser("u1", "s1"));
@@ -149,30 +164,32 @@ class RoomTest {
     }
 
     @Test
-    void addMember_同時に参加しても4人を超えない() throws Exception {
+    @DisplayName("addMember_同時に参加しても4人を超えない")
+    @Timeout(10)
+    void addMemberConcurrentJoinsNeverExceedFour() {
         int threads = 20;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger success = new AtomicInteger();
-        for (int i = 0; i < threads; i++) {
-            LoginUser u = new LoginUser("u" + i, "s" + (i + 1));
-            pool.submit(() -> {
-                start.await();
-                if (room.addMember(u)) {
-                    success.incrementAndGet();
-                }
-                return null;
-            });
-        }
-        start.countDown();
-        pool.shutdown();
-        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                LoginUser u = new LoginUser("u" + i, "s" + (i + 1));
+                pool.submit(() -> {
+                    start.await();
+                    if (room.addMember(u)) {
+                        success.incrementAndGet();
+                    }
+                    return null;
+                });
+            }
+            start.countDown();
+        } // close() はすべてのタスクが終わるまで待つ（止まったら @Timeout で失敗させる）
         assertEquals(Room.MAX_MEMBERS - 1, success.get());
         assertEquals(Room.MAX_MEMBERS, room.getMembers().size());
     }
 
     @Test
-    void addMember_ゲーム開始と同時に参加しても開始後には入らない() throws Exception {
+    @DisplayName("addMember_ゲーム開始と同時に参加しても開始後には入らない")
+    void addMemberRacingGameStartNeverJoinsAfterStart() throws Exception {
         // setState(IN_GAME) と addMember が同時に呼ばれても、IN_GAME になった後に人が増えることはない
         for (int round = 0; round < 200; round++) {
             Room r = new Room("r" + round, host);

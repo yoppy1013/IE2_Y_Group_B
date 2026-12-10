@@ -1,7 +1,9 @@
 package jp.ac.shibaura_it.clientmanagement.entity;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +26,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_追加してユーザ名とセッションIDで検索できる() {
+    @DisplayName("add_追加してユーザ名とセッションIDで検索できる")
+    void addThenFindByUserNameAndSessionId() {
         LoginUser alice = new LoginUser("alice", "s1");
         assertTrue(list.add(alice));
         assertSame(alice, list.findBySessionId("s1"));
@@ -34,7 +37,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_同じユーザ名の二重ログインは追加しない() {
+    @DisplayName("add_同じユーザ名の二重ログインは追加しない")
+    void addRejectsDuplicateUserName() {
         assertTrue(list.add(new LoginUser("alice", "s1")));
         assertFalse(list.add(new LoginUser("alice", "s2")));
         assertEquals(1, list.size());
@@ -42,7 +46,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_同じセッションで別ユーザは追加しない() {
+    @DisplayName("add_同じセッションで別ユーザは追加しない")
+    void addRejectsDuplicateSessionId() {
         assertTrue(list.add(new LoginUser("alice", "s1")));
         assertFalse(list.add(new LoginUser("bob", "s1")));
         assertFalse(list.isLoggedIn("bob"));
@@ -50,7 +55,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_同じインスタンスを2回追加しない() {
+    @DisplayName("add_同じインスタンスを2回追加しない")
+    void addRejectsSameInstanceTwice() {
         LoginUser alice = new LoginUser("alice", "s1");
         assertTrue(list.add(alice));
         assertFalse(list.add(alice));
@@ -58,12 +64,14 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_nullは例外() {
+    @DisplayName("add_nullは例外")
+    void addNullThrows() {
         assertThrows(IllegalArgumentException.class, () -> list.add(null));
     }
 
     @Test
-    void remove_削除すると同じユーザ名で再ログインできる() {
+    @DisplayName("remove_削除すると同じユーザ名で再ログインできる")
+    void removeAllowsReloginWithSameUserName() {
         LoginUser alice = new LoginUser("alice", "s1");
         list.add(alice);
         assertTrue(list.remove(alice));
@@ -75,7 +83,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void remove_一覧にいないユーザやnullはfalse() {
+    @DisplayName("remove_一覧にいないユーザやnullはfalse")
+    void removeReturnsFalseForUnknownUserOrNull() {
         LoginUser alice = new LoginUser("alice", "s1");
         list.add(alice);
         // 同じ名前・同じセッションでも別のインスタンスは消さない
@@ -88,7 +97,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void findBy_存在しなければnullやfalse() {
+    @DisplayName("findBy_存在しなければnullやfalse")
+    void findReturnsNullOrFalseWhenAbsent() {
         assertNull(list.findBySessionId("none"));
         assertNull(list.findByUserName("none"));
         assertNull(list.findBySessionId(null));
@@ -98,7 +108,8 @@ class LoginUserListTest {
     }
 
     @Test
-    void getAll_コピーを返す() {
+    @DisplayName("getAll_コピーを返す")
+    void getAllReturnsCopy() {
         list.add(new LoginUser("alice", "s1"));
         List<LoginUser> all = list.getAll();
         assertEquals(1, all.size());
@@ -107,51 +118,54 @@ class LoginUserListTest {
     }
 
     @Test
-    void add_同じユーザ名で同時にログインしても1人だけ追加される() throws Exception {
+    @DisplayName("add_同じユーザ名で同時にログインしても1人だけ追加される")
+    @Timeout(10)
+    void addConcurrentSameUserNameAddsOnlyOne() {
         int threads = 50;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         AtomicInteger success = new AtomicInteger();
-        for (int i = 0; i < threads; i++) {
-            String session_id = "s" + i;
-            pool.submit(() -> {
-                start.await();
-                if (list.add(new LoginUser("alice", session_id))) {
-                    success.incrementAndGet();
-                }
-                return null;
-            });
-        }
-        start.countDown();
-        pool.shutdown();
-        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                String session_id = "s" + i;
+                pool.submit(() -> {
+                    start.await();
+                    if (list.add(new LoginUser("alice", session_id))) {
+                        success.incrementAndGet();
+                    }
+                    return null;
+                });
+            }
+            start.countDown();
+        } // close() はすべてのタスクが終わるまで待つ（止まったら @Timeout で失敗させる）
         assertEquals(1, success.get());
         assertEquals(1, list.size());
     }
 
     @Test
-    void 別々のユーザが同時にログインとログアウトをしても一覧が壊れない() throws Exception {
+    @DisplayName("別々のユーザが同時にログインとログアウトをしても一覧が壊れない")
+    @Timeout(10)
+    void concurrentLoginAndLogoutKeepsListConsistent() throws Exception {
         int threads = 40;
-        ExecutorService pool = Executors.newFixedThreadPool(8);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Boolean>> results = new ArrayList<>();
-        for (int i = 0; i < threads; i++) {
-            LoginUser user = new LoginUser("u" + i, "s" + i);
-            boolean logout = i % 2 == 0;
-            results.add(pool.submit(() -> {
-                start.await();
-                boolean ok = list.add(user);
-                if (logout) {
-                    ok &= list.remove(user);
-                }
-                return ok;
-            }));
+        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            for (int i = 0; i < threads; i++) {
+                LoginUser user = new LoginUser("u" + i, "s" + i);
+                boolean logout = i % 2 == 0;
+                results.add(pool.submit(() -> {
+                    start.await();
+                    boolean ok = list.add(user);
+                    if (logout) {
+                        ok &= list.remove(user);
+                    }
+                    return ok;
+                }));
+            }
+            start.countDown();
+            for (Future<Boolean> r : results) {
+                assertTrue(r.get(5, TimeUnit.SECONDS));
+            }
         }
-        start.countDown();
-        for (Future<Boolean> r : results) {
-            assertTrue(r.get(5, TimeUnit.SECONDS));
-        }
-        pool.shutdown();
         assertEquals(threads / 2, list.size());
         for (int i = 0; i < threads; i++) {
             assertEquals(i % 2 != 0, list.isLoggedIn("u" + i));
