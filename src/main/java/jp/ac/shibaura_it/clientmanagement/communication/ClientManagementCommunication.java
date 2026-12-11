@@ -30,9 +30,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 /**
  * クライアント管理サーバ（CM）の通信を受け持つクラス（Spring の WebSocketHandler）。
@@ -121,9 +121,14 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     /** 1つのセッションに送りきれずにためておける量（バイト）。超えたらそのセッションを閉じる */
     private static final int SEND_BUFFER_SIZE_LIMIT = 512 * 1024;
 
-    /** ログに出すときに値を伏せるキー（password、userPassword など。合言葉の roomPassword は除く） */
-    private static final Pattern SECRET_IN_JSON = Pattern.compile(
-            "(\"(?!roomPassword\")[A-Za-z_]*[Pp]assword\"\\s*:\\s*)\"(?:[^\"\\\\]|\\\\.)*\"");
+    /** ログで伏せた値の代わりに出す文字列 */
+    private static final String MASKED_VALUE = "***";
+
+    /**
+     * ログ用に伏せ字にするとき、たどる JSON の入れ子の深さの上限。
+     * これより深いものは本文を出さない（極端に深い入れ子でスタックがあふれないように）。
+     */
+    private static final int MASK_MAX_DEPTH = 64;
 
     // ---- 設計図の属性 ----
     // private Connection connection;  // 判断待ち：DB アクセスの分け方が決まってから追加する
@@ -452,9 +457,10 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
             if (status < 200 || status >= 300) {
-                throw new IOException("App が " + status + " を返しました：" + response.body());
+                // 呼び出し側がこの例外の内容をログに出すことがあるので、本文は伏せ字にしておく
+                throw new IOException("App が " + status + " を返しました：" + maskForLog(response.body()));
             }
-            LOG.info("App から応答：{} {}", status, response.body());
+            LOG.info("App から応答：{} {}", status, maskForLog(response.body()));
             return response.body();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -501,12 +507,70 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         }
     }
 
-    /** ログ用に、パスワードの値を *** に置き換える（JSON として壊れていても置き換える）。 */
+    /**
+     * ログ用に、パスワードの値を *** に置き換えた文字列を返す。
+     * <ul>
+     *   <li>Gson で解析してから、オブジェクトと配列を入れ子の中までたどり、{@link #isSecretKey(String)} に当たるキーの値を
+     *       型（文字列・数値・オブジェクト・配列・null など）を問わず "***" にして、JSON の文字列に戻す。
+     *       キーは解析したあと（Unicode エスケープを戻したあと）の文字列で判定する。</li>
+     *   <li>解析できないとき（閉じ引用符が欠けているなど）と、入れ子が深すぎるときは、本文を出さず、長さだけを返す。</li>
+     * </ul>
+     * 解析には {@link #parseEnvelope(String)} と同じ JsonParser を使うので、受信の処理が読み取るキーは、ここでも同じように読み取られる。
+     *
+     * @param json ログに出したい本文
+     * @return 伏せ字にした JSON の文字列。解析できなければ「（解析できない本文：N文字）」。json が null なら null
+     */
     static String maskForLog(String json) {
         if (json == null) {
             return null;
         }
-        return SECRET_IN_JSON.matcher(json).replaceAll("$1\"***\"");
+        try {
+            JsonElement parsed = JsonParser.parseString(json);
+            if (maskSecrets(parsed, 0)) {
+                return parsed.toString();
+            }
+        } catch (JsonParseException e) {
+            // 解析できない本文は、どこに秘密が入っているか分からないので出さない（下で長さだけを返す）
+        }
+        return "（解析できない本文：" + json.length() + "文字）";
+    }
+
+    /**
+     * ログに出すときに値を伏せるキーかどうか。伏せ字の規則はここ1か所で決める。
+     * 大文字小文字を問わず password で終わるキー（password、userPassword、PASSWORD など）を伏せる。
+     * ただし合言葉のキー {@link #KEY_ROOM_PASSWORD}（roomPassword）は伏せない。
+     * <p>
+     * 仮。キー名が決まったら直す（班の判断事項 項目 9・11）。
+     */
+    static boolean isSecretKey(String key) {
+        return !KEY_ROOM_PASSWORD.equals(key) && key.toLowerCase(Locale.ROOT).endsWith("password");
+    }
+
+    /**
+     * element の中の、伏せるキーの値を "***" に置き換える（element をそのまま書き換える）。
+     *
+     * @return 最後までたどれたら true。入れ子が {@value #MASK_MAX_DEPTH} より深ければ false（途中までしか伏せていない）
+     */
+    private static boolean maskSecrets(JsonElement element, int depth) {
+        if (depth > MASK_MAX_DEPTH) {
+            return false;
+        }
+        if (element.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+                if (isSecretKey(entry.getKey())) {
+                    entry.setValue(new JsonPrimitive(MASKED_VALUE));
+                } else if (!maskSecrets(entry.getValue(), depth + 1)) {
+                    return false;
+                }
+            }
+        } else if (element.isJsonArray()) {
+            for (JsonElement child : element.getAsJsonArray()) {
+                if (!maskSecrets(child, depth + 1)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static IllegalArgumentException entityNotSerializable(String name) {

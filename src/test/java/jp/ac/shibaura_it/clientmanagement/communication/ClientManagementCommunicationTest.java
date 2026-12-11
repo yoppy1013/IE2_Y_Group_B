@@ -1,5 +1,9 @@
 package jp.ac.shibaura_it.clientmanagement.communication;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
@@ -11,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
@@ -349,11 +354,140 @@ class ClientManagementCommunicationTest {
         String in = "{\"type\":\"LOGIN\",\"data\":{\"userName\":\"alice\",\"password\":\"p\\\"w\","
                 + "\"userPassword\" : \"x\",\"roomPassword\":\"1234\"}}";
         String out = ClientManagementCommunication.maskForLog(in);
+        // 解析してから JSON に戻すので、キーと値のあいだの空白は詰まる
         assertEquals("{\"type\":\"LOGIN\",\"data\":{\"userName\":\"alice\",\"password\":\"***\","
-                + "\"userPassword\" : \"***\",\"roomPassword\":\"1234\"}}", out);
-        // JSON として壊れていても伏せる
-        assertEquals("{\"password\":\"***\"", ClientManagementCommunication.maskForLog("{\"password\":\"abc\""));
+                + "\"userPassword\":\"***\",\"roomPassword\":\"1234\"}}", out);
         assertNull(ClientManagementCommunication.maskForLog(null));
+    }
+
+    @Test
+    @DisplayName("maskForLog_Unicodeエスケープしたキーも伏せる")
+    void maskForLogMasksUnicodeEscapedKey() {
+        String in = "{\"type\":\"LOGIN\",\"data\":{\"\\u0070assword\":\"secret\"}}";
+        String out = ClientManagementCommunication.maskForLog(in);
+        assertFalse(out.contains("secret"), out);
+        assertEquals("{\"type\":\"LOGIN\",\"data\":{\"password\":\"***\"}}", out);
+    }
+
+    @Test
+    @DisplayName("maskForLog_解析できない入力は本文をまったく出さない")
+    void maskForLogHidesWholeBodyWhenUnparseable() {
+        String in = "{\"type\":\"LOGIN\",\"data\":{\"password\":\"secret"; // 値の閉じ引用符が欠けている
+        String out = ClientManagementCommunication.maskForLog(in);
+        assertFalse(out.contains("secret"), out);
+        assertEquals("（解析できない本文：" + in.length() + "文字）", out);
+        // 閉じかっこが欠けているだけでも出さない
+        assertFalse(ClientManagementCommunication.maskForLog("{\"password\":\"secret\"").contains("secret"));
+    }
+
+    @Test
+    @DisplayName("maskForLog_値が数値やオブジェクトなど文字列以外でも伏せる")
+    void maskForLogMasksNonStringValues() {
+        String in = "{\"password\":1234,\"userPassword\":{\"a\":\"secret1\"},\"newPassword\":[\"secret2\"],"
+                + "\"oldPassword\":null,\"xPassword\":true}";
+        assertEquals("{\"password\":\"***\",\"userPassword\":\"***\",\"newPassword\":\"***\","
+                + "\"oldPassword\":\"***\",\"xPassword\":\"***\"}", ClientManagementCommunication.maskForLog(in));
+    }
+
+    @Test
+    @DisplayName("maskForLog_キーの大文字小文字を問わず伏せる")
+    void maskForLogMasksKeysIgnoringCase() {
+        String in = "{\"PASSWORD\":\"s1\",\"userPassword\":\"s2\",\"UserPASSWORD\":\"s3\",\"Password\":\"s4\"}";
+        assertEquals("{\"PASSWORD\":\"***\",\"userPassword\":\"***\",\"UserPASSWORD\":\"***\",\"Password\":\"***\"}",
+                ClientManagementCommunication.maskForLog(in));
+        // password で終わらないキーは伏せない
+        assertEquals("{\"passwordHint\":\"h\",\"pass\":\"p\"}",
+                ClientManagementCommunication.maskForLog("{\"passwordHint\":\"h\",\"pass\":\"p\"}"));
+    }
+
+    @Test
+    @DisplayName("maskForLog_入れ子のオブジェクトと配列の中も伏せる")
+    void maskForLogMasksInsideNestedObjectsAndArrays() {
+        String in = "{\"a\":[{\"password\":\"s1\"},{\"b\":{\"userPassword\":\"s2\"}}],"
+                + "\"c\":[[{\"PASSWORD\":\"s3\",\"keep\":\"k\"}]]}";
+        assertEquals("{\"a\":[{\"password\":\"***\"},{\"b\":{\"userPassword\":\"***\"}}],"
+                + "\"c\":[[{\"PASSWORD\":\"***\",\"keep\":\"k\"}]]}", ClientManagementCommunication.maskForLog(in));
+        // 一番外が配列でも伏せる
+        assertEquals("[{\"password\":\"***\"}]", ClientManagementCommunication.maskForLog("[{\"password\":\"s\"}]"));
+    }
+
+    @Test
+    @DisplayName("maskForLog_合言葉のroomPasswordは伏せない")
+    void maskForLogKeepsRoomPassword() {
+        String in = "{\"type\":\"JOIN_ROOM\",\"data\":{\"roomPassword\":\"1234\",\"nested\":{\"roomPassword\":5678}}}";
+        assertEquals(in, ClientManagementCommunication.maskForLog(in));
+        assertTrue(ClientManagementCommunication.isSecretKey("password"));
+        assertFalse(ClientManagementCommunication.isSecretKey(ClientManagementCommunication.KEY_ROOM_PASSWORD));
+    }
+
+    @Test
+    @DisplayName("maskForLog_伏せるものがなければ内容は変わらない（キーの順番と値を保つ）")
+    void maskForLogKeepsJsonWithoutSecretsUnchanged() {
+        String in = "{\"type\":\"ROOM_UPDATED\",\"data\":{\"z\":1.50,\"members\":[\"b\",\"a\"],\"a\":\"あ<=>&'\\\"\","
+                + "\"n\":null,\"t\":false,\"big\":12345678901234567890,\"e\":{}}}";
+        assertEquals(in, ClientManagementCommunication.maskForLog(in));
+    }
+
+    @Test
+    @DisplayName("maskForLog_入れ子が深すぎる入力は本文を出さず例外にもならない")
+    void maskForLogHidesBodyWhenNestedTooDeep() {
+        // 100 段：Gson は解析できるが、伏せ字でたどる上限（64）を超える
+        String in = "[".repeat(100) + "{\"password\":\"secret\"}" + "]".repeat(100);
+        String out = assertDoesNotThrow(() -> ClientManagementCommunication.maskForLog(in));
+        assertEquals("（解析できない本文：" + in.length() + "文字）", out);
+        // 5000 段：Gson の解析の段階で失敗する
+        String deeper = "[".repeat(5000) + "\"secret\"" + "]".repeat(5000);
+        assertFalse(assertDoesNotThrow(() -> ClientManagementCommunication.maskForLog(deeper)).contains("secret"));
+        // 上限より浅ければふつうに出す
+        String shallow = "[".repeat(10) + "1" + "]".repeat(10);
+        assertEquals(shallow, ClientManagementCommunication.maskForLog(shallow));
+    }
+
+    @Test
+    @DisplayName("ログ_受信・送信・Appへの要求のどれでもパスワードがログに残らない")
+    void logsNeverContainPasswordsOnAnyPath() throws Exception {
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        Logger logger = (Logger) LoggerFactory.getLogger(ClientManagementCommunication.class);
+        Level old_level = logger.getLevel();
+        logger.setLevel(Level.INFO);
+        logger.addAppender(appender);
+        try {
+            // 受信：Unicode エスケープしたキー、閉じ引用符が欠けた入力（形式の検証より前にログに出る）
+            comm.receiveMessage("s1", "{\"type\":\"LOGIN\",\"data\":{\"\\u0070assword\":\"secret\"}}");
+            comm.receiveMessage("s1", "{\"type\":\"LOGIN\",\"data\":{\"password\":\"secret");
+
+            // 送信：成功したとき
+            WebSocketSession raw = mock(WebSocketSession.class);
+            when(raw.getId()).thenReturn("s2");
+            when(raw.isOpen()).thenReturn(true);
+            comm.afterConnectionEstablished(raw);
+            assertTrue(comm.sendMessage(new LoginUser("alice", "s2"), "{\"type\":\"X\",\"data\":{\"PASSWORD\":123}}"));
+            // 送信：送れなかったとき（送信先がない）
+            assertFalse(comm.sendMessage(new LoginUser("bob", "none"), "{\"type\":\"X\",\"data\":{\"password\":\"secret\"}}"));
+
+            // App への要求：送る本文と、返ってきた本文（成功・失敗）
+            fake_app.createContext("/app/ok", ex -> reply(ex, 201, "{\"userPassword\":\"secret\"}"));
+            fake_app.createContext("/app/ng", ex -> reply(ex, 409, "{\"password\":\"secret\"}"));
+            comm.sendRequest("/ok", "{\"password\":\"secret\"}");
+            IOException e = assertThrows(IOException.class, () -> comm.sendRequest("/ng", Map.of("password", "secret")));
+            assertFalse(e.getMessage().contains("secret"), e.getMessage());
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(old_level);
+        }
+
+        List<String> messages = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        for (String m : messages) {
+            assertFalse(m.contains("secret"), "パスワードがログに残っています：" + m);
+        }
+        // それぞれの箇所が実際にログを出したうえで伏せていることも確かめる
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("受信") && m.contains("\"password\":\"***\"")), messages.toString());
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("受信") && m.contains("解析できない本文")), messages.toString());
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("送信（") && m.contains("\"PASSWORD\":\"***\"")), messages.toString());
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("送信先がありません") && m.contains("***")), messages.toString());
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("App へ要求") && m.contains("***")), messages.toString());
+        assertTrue(messages.stream().anyMatch(m -> m.startsWith("App から応答") && m.contains("***")), messages.toString());
     }
 
     // ------------------------------------------------------------------
