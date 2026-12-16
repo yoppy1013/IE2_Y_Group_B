@@ -51,7 +51,7 @@ public class GameApiController {
     private int time_limit;
 
     /** クライアント管理サーバの URL（application-app.properties の lobby.url。起動オプションで上書き可） */
-    @Value("${lobby.url:http://localhost:8080}")
+    @Value("${lobby.url:http://localhost:8081}")
     private String lobby_url;
 
     @PostMapping
