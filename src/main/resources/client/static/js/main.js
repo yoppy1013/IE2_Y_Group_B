@@ -1,0 +1,57 @@
+// =====================================================================
+// 起動とボタンの操作
+//
+// 画面を開くと Boundary を作ってクライアント管理サーバに接続する。
+// ボタンが押されたら、Boundary の対応するメソッドを呼ぶ。
+// =====================================================================
+
+const boundary = new Boundary(
+    ScreenView,
+    (url, listener) => new ClientCommunication(url, listener),
+    LOBBY_URL);
+
+// data-open="画面名" が付いたボタン・リンク：画面の切り替えを頼む
+document.querySelectorAll("[data-open]").forEach((element) => {
+    element.addEventListener("click", (event) => {
+        event.preventDefault();
+        boundary.openScreen(element.dataset.open);
+    });
+});
+
+function onClick(element_id, handler) {
+    document.getElementById(element_id).addEventListener("click", handler);
+}
+
+/** 入力欄で Enter を押したら、指定したボタンを押したことにする */
+function submitOnEnter(button_id, ...input_ids) {
+    input_ids.forEach((input_id) => {
+        document.getElementById(input_id).addEventListener("keydown", (event) => {
+            if (event.key === "Enter" && !event.isComposing) {
+                document.getElementById(button_id).click();
+            }
+        });
+    });
+}
+
+onClick("register-button", () => boundary.signUp(valueOf("register-user-name"), valueOf("register-password")));
+onClick("login-button", () => boundary.login(valueOf("login-user-name"), valueOf("login-password")));
+onClick("logout-button", () => boundary.logout());
+onClick("create-room-button", () => boundary.createRoom());
+onClick("join-room-button", () => boundary.joinRoom(valueOf("room-id-input")));
+onClick("leave-room-button", () => boundary.leaveRoom());
+onClick("start-game-button", () => boundary.startGame());
+
+// ゲーム画面
+onClick("play-button", () => boundary.playCards(battle_view.selectedCodes()));
+onClick("pass-button", () => boundary.pass());
+onClick("ability-button", () => boundary.useAbility(battle_view.target_name, battle_view.selectedCodes()));
+
+// 結果画面（ホストだけ）
+onClick("continue-button", () => boundary.continueGame(true));
+onClick("end-button", () => boundary.continueGame(false));
+
+submitOnEnter("register-button", "register-user-name", "register-password");
+submitOnEnter("login-button", "login-user-name", "login-password");
+submitOnEnter("join-room-button", "room-id-input");
+
+boundary.start();
