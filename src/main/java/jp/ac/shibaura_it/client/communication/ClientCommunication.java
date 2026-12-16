@@ -83,11 +83,15 @@ public class ClientCommunication {
     private final String server_url;
     /** CM との接続。つながっていなければ null */
     private volatile WebSocket web_socket;
+    /** CM 接続の世代。切断後に到着した接続コールバックを無効にする */
+    private long lobby_attempt;
     /** CM とつながっているか */
     private volatile boolean is_connected;
 
     /** App との接続。ゲーム中でなければ null */
     private volatile WebSocket app_web_socket;
+    /** App 接続の世代。切断後に到着した接続コールバックを無効にする */
+    private long app_attempt;
     /** App の ERROR を表示する画面（room・battle・result のどれか） */
     private volatile String game_screen = ROOM;
 
@@ -135,12 +139,16 @@ public class ClientCommunication {
      *
      * @throws IOException 接続できなかったとき
      */
-    public synchronized void connect() throws IOException {
-        if (is_connected) {
-            return;
+    public void connect() throws IOException {
+        long attempt;
+        synchronized (this) {
+            if (is_connected) {
+                return;
+            }
+            attempt = ++lobby_attempt;
         }
         try {
-            open(server_url, new LobbyListener()).join();
+            open(server_url, new LobbyListener(attempt)).join();
         } catch (CompletionException | IllegalArgumentException e) {
             throw new IOException("クライアント管理サーバに接続できませんでした：" + server_url, e);
         }
@@ -148,13 +156,19 @@ public class ClientCommunication {
 
     /** CM と App の両方から切断する。アプリケーションを終了するときに呼ぶ */
     public void disconnect() {
-        WebSocket lobby = web_socket;
-        WebSocket app = app_web_socket;
-        // 先に null にしておくと、このあとの onClose は「想定外の切断」として扱われない
-        web_socket = null;
-        app_web_socket = null;
-        is_connected = false;
-        game_screen = ROOM;
+        WebSocket lobby;
+        WebSocket app;
+        synchronized (this) {
+            ++lobby_attempt;
+            ++app_attempt;
+            lobby = web_socket;
+            app = app_web_socket;
+            // 先に null にしておくと、このあとの onClose は「想定外の切断」として扱われない
+            web_socket = null;
+            app_web_socket = null;
+            is_connected = false;
+            game_screen = ROOM;
+        }
         close(app);
         close(lobby);
     }
@@ -177,10 +191,19 @@ public class ClientCommunication {
         join.addProperty("sessionId", session_id);
         join.addProperty("gameToken", game_token);
 
-        game_screen = ROOM;
+        long attempt;
+        synchronized (this) {
+            attempt = ++app_attempt;
+            game_screen = ROOM;
+        }
         try {
-            open(ws_url, new AppListener(join.toString())).whenComplete((socket, e) -> {
+            open(ws_url, new AppListener(join.toString(), attempt)).whenComplete((socket, e) -> {
                 if (e != null) {
+                    synchronized (ClientCommunication.this) {
+                        if (attempt != app_attempt) {
+                            return;
+                        }
+                    }
                     LOG.error("App に接続できませんでした（{}）", ws_url, e);
                     showError(ROOM, "ゲームに接続できませんでした。");
                 }
@@ -419,11 +442,23 @@ public class ClientCommunication {
     }
 
     private class LobbyListener extends Listener {
+        private final long attempt;
+
+        LobbyListener(long attempt) {
+            this.attempt = attempt;
+        }
+
         @Override
         public void onOpen(WebSocket socket) {
-            web_socket = socket;
-            is_connected = true;
-            socket.request(1);
+            synchronized (ClientCommunication.this) {
+                if (attempt != lobby_attempt) {
+                    close(socket);
+                    return;
+                }
+                web_socket = socket;
+                is_connected = true;
+                socket.request(1);
+            }
         }
 
         @Override
@@ -434,16 +469,24 @@ public class ClientCommunication {
 
     private class AppListener extends Listener {
         private final String join_message;
+        private final long attempt;
 
-        AppListener(String join_message) {
+        AppListener(String join_message, long attempt) {
             this.join_message = join_message;
+            this.attempt = attempt;
         }
 
         @Override
         public void onOpen(WebSocket socket) {
-            app_web_socket = socket;
-            send(socket, join_message, "JOIN"); // 接続したら最初に必ず送る
-            socket.request(1);
+            synchronized (ClientCommunication.this) {
+                if (attempt != app_attempt) {
+                    close(socket);
+                    return;
+                }
+                app_web_socket = socket;
+                send(socket, join_message, "JOIN"); // 接続したら最初に必ず送る
+                socket.request(1);
+            }
         }
 
         @Override
