@@ -94,6 +94,8 @@ public class ClientCommunication {
     private volatile Boundary boundary;
     /** ログイン中のユーザ名。App への JOIN に使う */
     private volatile String user_name;
+    /** 認証済みセッションID。App への JOIN に使う */
+    private volatile String session_id;
 
     /** 送信の順番待ち。WebSocket は前の送信が終わる前に次を送ると例外になるため、1つずつ送る */
     private CompletableFuture<?> send_queue = CompletableFuture.completedFuture(null);
@@ -114,6 +116,11 @@ public class ClientCommunication {
     /** ログイン中のユーザ名を設定する。ログインに成功したときに呼ぶ（App への JOIN に必要） */
     public void setUserName(String user_name) {
         this.user_name = user_name;
+    }
+
+    /** 認証済みセッションIDを設定する。ログインに成功したときに呼ぶ（App への JOIN に必要） */
+    public void setSessionId(String session_id) {
+        this.session_id = session_id;
     }
 
     /** @return CM とつながっていれば true */
@@ -167,6 +174,7 @@ public class ClientCommunication {
         join.addProperty("type", "JOIN");
         join.addProperty("roomCode", room_code);
         join.addProperty("userName", user_name);
+        join.addProperty("sessionId", session_id);
         join.addProperty("gameToken", game_token);
 
         game_screen = ROOM;
