@@ -217,7 +217,12 @@ class RoomControlTest {
 
         assertEquals(RoomState.IN_GAME, room.getState());
         assertEquals(JsonParser.parseString("{\"roomCode\":\"" + room.getPassword() + "\",\"host\":\"taro\","
-                        + "\"members\":[\"taro\",\"hanako\",\"jiro\",\"saburo\"]}"),
+                        + "\"members\":["
+                        + "{\"userName\":\"taro\",\"sessionId\":\"s1\"},"
+                        + "{\"userName\":\"hanako\",\"sessionId\":\"s2\"},"
+                        + "{\"userName\":\"jiro\",\"sessionId\":\"s3\"},"
+                        + "{\"userName\":\"saburo\",\"sessionId\":\"s4\"}]}"
+                        ),
                 JsonParser.parseString(comm.requestBodies.get(0)));
         List<RecordingCommunication.Sent> started = comm.sentOfType(RoomControl.GAME_STARTED);
         assertEquals(List.of("taro", "hanako", "jiro", "saburo"),

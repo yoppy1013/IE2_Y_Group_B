@@ -24,9 +24,10 @@ public class ResultControl {
      * @return 戦績の一覧。1件もなければ空のリスト
      */
     public List<ResultData> getResults(String userName) {
-        // TODO: DB アクセスができたら dbCommunication.findMatchResults(userName) で取得する。
-        //       取得に失敗したとき（UC008 Ex-1）の知らせ方（例外か null か）も、そのときに決める
-        return List.of();
+        if (userName == null || userName.isBlank()) {
+            return List.of();
+        }
+        return dbCommunication.findMatchResults(userName);
     }
 
     /**
@@ -35,8 +36,16 @@ public class ResultControl {
      * @return 保存できたら true
      */
     public boolean saveResults(List<ResultData> results) {
-        // TODO: DB アクセスができたら dbCommunication.saveMatchResult で1件ずつ保存する
-        return false;
+        if (results == null || results.isEmpty()) {
+            return false;
+        }
+        boolean saved = true;
+        for (ResultData result : results) {
+            if (result == null || !dbCommunication.saveMatchResult(result)) {
+                saved = false;
+            }
+        }
+        return saved;
     }
 
     /**

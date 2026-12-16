@@ -218,11 +218,37 @@ public class RoomControl {
 
         String wsUrl = requestGame(room, members);
         if (wsUrl == null) {
-            returnToWaiting(room);
-            String message = clientCommunication.createMessage(GAME_START_FAILED,
-                    Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
-            sendToAll(members, message);
+            boolean notifyOriginalMembers = false;
+            synchronized (room) {
+                if (roomList.findByPassword(room.getPassword()) == room && room.isInGame()) {
+                    returnToWaiting(room);
+                    if (!room.getMembers().equals(members)) {
+                        sendRoomUpdated(room);
+                    }
+                    notifyOriginalMembers = sameMembers(room.getMembers(), members);
+                }
+            }
+            if (notifyOriginalMembers) {
+                String message = clientCommunication.createMessage(GAME_START_FAILED,
+                        Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
+                sendToAll(members, message);
+            }
             return START_FAILED;
+        }
+        synchronized (room) {
+            if (roomList.findByPassword(room.getPassword()) != room
+                    || room.getState() != RoomState.IN_GAME
+                    || !sameMembers(room.getMembers(), members)) {
+                if (roomList.findByPassword(room.getPassword()) == room) {
+                    returnToWaiting(room);
+                    sendRoomUpdated(room);
+                }
+                cancelAppGame(room);
+                String message = clientCommunication.createMessage(GAME_START_FAILED,
+                        Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
+                sendToAll(room.getMembers(), message);
+                return START_FAILED;
+            }
         }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword());
@@ -236,6 +262,28 @@ public class RoomControl {
      */
     public void returnToWaiting(Room room) {
         room.setState(RoomState.WAITING);
+    }
+
+    private boolean sameMembers(List<LoginUser> current, List<LoginUser> requested) {
+        if (current.size() != requested.size()) {
+            return false;
+        }
+        for (int i = 0; i < current.size(); i++) {
+            if (current.get(i) != requested.get(i)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void cancelAppGame(Room room) {
+        try {
+            clientCommunication.sendRequest(
+                    "/api/rooms/" + room.getPassword() + "/finish",
+                    Map.of("reason", "DISCONNECT"));
+        } catch (IOException e) {
+            LOG.warn("App のゲーム終了を通知できませんでした（{}）：{}", room.getPassword(), e.toString());
+        }
     }
 
     /**
@@ -256,7 +304,12 @@ public class RoomControl {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("roomCode", room.getPassword());
         body.put("host", room.getHost().getUserName());
-        body.put("members", members.stream().map(LoginUser::getUserName).toList());
+        body.put("members", members.stream().map(member -> {
+            Map<String, Object> memberData = new LinkedHashMap<>();
+            memberData.put("userName", member.getUserName());
+            memberData.put("sessionId", member.getSessionId());
+            return memberData;
+        }).toList());
         try {
             String response = clientCommunication.sendRequest(GAME_API_ENDPOINT, body);
             JsonElement json = JsonParser.parseString(response);

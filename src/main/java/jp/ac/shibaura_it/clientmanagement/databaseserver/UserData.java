@@ -1,5 +1,11 @@
 package jp.ac.shibaura_it.clientmanagement.databaseserver;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+
 /**
  * アカウント1件（DB のユーザ表の1行）。
  * UC001 の saveAccount で保存し、UC002 の findAccount で照合に使う。
@@ -12,9 +18,18 @@ public class UserData {
     /** パスワード */
     private final String userPassword;
 
+    private final String passwordSalt;
+
     public UserData(String userId, String userPassword) {
         this.userId = userId;
         this.userPassword = userPassword;
+        this.passwordSalt = null;
+    }
+
+    public UserData(String userId, String passwordHash, String passwordSalt, boolean hashed) {
+        this.userId = userId;
+        this.userPassword = hashed ? passwordHash : passwordHash;
+        this.passwordSalt = hashed ? passwordSalt : null;
     }
 
     public String getUserId() {
@@ -27,7 +42,41 @@ public class UserData {
 
     /** @return password がこのアカウントのパスワードと一致すれば true（UC002 の照合） */
     public boolean matchesPassword(String password) {
-        return userPassword != null && userPassword.equals(password);
+        if (password == null || userPassword == null) {
+            return false;
+        }
+        if (passwordSalt == null) {
+            return userPassword.equals(password);
+        }
+        return constantTimeEquals(userPassword, hashPassword(password, passwordSalt));
+    }
+
+    public static UserData createHashed(String userId, String password) {
+        byte[] bytes = new byte[16];
+        new SecureRandom().nextBytes(bytes);
+        String salt = HexFormat.of().formatHex(bytes);
+        return new UserData(userId, hashPassword(password, salt), salt, true);
+    }
+
+    private static String hashPassword(String password, String salt) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update(HexFormat.of().parseHex(salt));
+            return HexFormat.of().formatHex(digest.digest(password.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
+    }
+
+    private static boolean constantTimeEquals(String expected, String actual) {
+        if (expected == null || actual == null || expected.length() != actual.length()) {
+            return false;
+        }
+        int mismatch = 0;
+        for (int i = 0; i < expected.length(); i++) {
+            mismatch |= expected.charAt(i) ^ actual.charAt(i);
+        }
+        return mismatch == 0;
     }
 
     @Override

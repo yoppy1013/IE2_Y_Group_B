@@ -75,22 +75,30 @@ public class ClientManagementMain {
 
     @Bean
     public AccountControl accountControl(LoginUserList loginUserList, ClientManagementCommunication communication) {
-        return new AccountControl(loginUserList, communication);
+        AccountControl control = new AccountControl(loginUserList, communication);
+        communication.setAccountControl(control);
+        return control;
     }
 
     @Bean
     public RoomControl roomControl(RoomList roomList, ClientManagementCommunication communication) {
-        return new RoomControl(roomList, communication);
+        RoomControl control = new RoomControl(roomList, communication);
+        communication.setRoomControl(control);
+        return control;
     }
 
     @Bean
     public DisconnectControl disconnectControl(LoginUserList loginUserList, AccountControl accountControl,
-                                               RoomControl roomControl) {
-        return new DisconnectControl(loginUserList, accountControl, roomControl);
+                                               RoomControl roomControl, ClientManagementCommunication communication) {
+        DisconnectControl control = new DisconnectControl(loginUserList, accountControl, roomControl);
+        communication.setDisconnectControl(control);
+        return control;
     }
 
     @Bean
     public ResultControl resultControl(ClientManagementCommunication communication) {
-        return new ResultControl(communication);
+        ResultControl control = new ResultControl(communication);
+        communication.setResultControl(control);
+        return control;
     }
 }

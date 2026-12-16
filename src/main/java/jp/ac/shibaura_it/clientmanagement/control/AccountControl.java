@@ -24,10 +24,13 @@ public class AccountControl {
         if (validationError != null) {
             return validationError;
         }
-        // TODO: DB アクセスができたら実装する（ClientManagementCommunication の findAccount・saveAccount。まだ未実装）
-        //       1. findAccount(userName) で同じユーザ名があれば "このユーザーネームは既に使用されています" を返す
-        //       2. なければ saveAccount(userName, password) で保存する
-        return "アカウント登録は現在利用できません";
+        if (dbCommunication.findAccount(userName) != null) {
+            return "このユーザーネームは既に使用されています";
+        }
+        if (!dbCommunication.saveAccount(userName, password)) {
+            return "アカウント登録に失敗しました";
+        }
+        return "success";
     }
 
     /**
@@ -40,11 +43,22 @@ public class AccountControl {
         if (validationError != null) {
             return validationError;
         }
-        // TODO: DB アクセスができたら実装する（ClientManagementCommunication の findAccount。まだ未実装）
-        //       1. findAccount(userName) でアカウントを照合し、ないかパスワードが違えば
-        //          "ユーザ名またはパスワードが違います" を返す
-        //       2. 合っていれば loginUserList.add(new LoginUser(userName, sessionId)) でログイン状態にする
-        return "ログインは現在利用できません";
+        if (sessionId == null || sessionId.isBlank()) {
+            return "セッションが無効です";
+        }
+        jp.ac.shibaura_it.clientmanagement.databaseserver.UserData account =
+                dbCommunication.findAccount(userName);
+        if (account == null || !account.matchesPassword(password)) {
+            return "ユーザ名またはパスワードが違います";
+        }
+        if (loginUserList.isLoggedIn(userName)) {
+            return "すでにログインしています";
+        }
+        LoginUser loginUser = new LoginUser(userName, sessionId);
+        if (!loginUserList.add(loginUser)) {
+            return "すでにログインしています";
+        }
+        return "success";
     }
 
     public void logout(LoginUser loginUser) {
