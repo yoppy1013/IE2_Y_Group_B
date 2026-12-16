@@ -261,6 +261,20 @@ class ClientManagementCommunicationWebSocketTest {
     // ------------------------------------------------------------------
 
     @Test
+    @DisplayName("sendMessageToSession_ログイン前の接続に届く")
+    void sendMessageToSessionDeliversBeforeLogin() throws Exception {
+        TestClient c = connect();
+        TestClient other = connect();
+
+        assertTrue(comm.sendMessageToSession(c.session_id, comm.createMessage("REPLY", null)));
+        assertEquals("REPLY", c.next().get("type").getAsString());
+        assertNull(other.poll(200));
+        assertFalse(comm.sendMessageToSession(null, "{}"));
+        assertFalse(comm.sendMessageToSession("unknown", "{}"));
+        assertThrows(IllegalArgumentException.class, () -> comm.sendMessageToSession(c.session_id, null));
+    }
+
+    @Test
     @DisplayName("sendMessage_ユーザに届く")
     void sendMessageDeliversToUser() throws Exception {
         TestClient c = connect();
