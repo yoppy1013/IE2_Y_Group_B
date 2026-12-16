@@ -27,7 +27,7 @@ public class AccountControl {
         // TODO: DB アクセスができたら実装する（ClientManagementCommunication の findAccount・saveAccount。まだ未実装）
         //       1. findAccount(userName) で同じユーザ名があれば "このユーザーネームは既に使用されています" を返す
         //       2. なければ saveAccount(userName, password) で保存する
-        return "success";
+        return "アカウント登録は現在利用できません";
     }
 
     /**
