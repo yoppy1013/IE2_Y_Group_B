@@ -1,0 +1,321 @@
+package jp.ac.shibaura_it.application.control;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import jp.ac.shibaura_it.application.communication.AppCommunication;
+import jp.ac.shibaura_it.application.communication.GameRegistry;
+import jp.ac.shibaura_it.application.entity.Card;
+import jp.ac.shibaura_it.application.entity.Game;
+import jp.ac.shibaura_it.application.entity.GameState;
+import jp.ac.shibaura_it.application.entity.Player;
+import jp.ac.shibaura_it.application.entity.Rank;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * GameControl の結合的なテスト（通信はセッションなしの AppCommunication で代用し、送信内容を確認する）。
+ * タイマーは 0 秒（無効）にし、時間切れは TimeControl.onTimeout() を直接呼んで起こす。
+ */
+class GameControlTest {
+
+    private static final List<String> NAMES = List.of("taro", "hanako", "jiro", "saburo");
+
+    private GameControl gc;
+    private final Map<String, AppCommunication> comms = new LinkedHashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        GameRegistry.clear();
+        gc = new GameControl("123456", "taro", NAMES, Map.of("taro", "sid-taro"), null, new Random(42), 0);
+        GameRegistry.register("123456", gc);
+    }
+
+    @AfterEach
+    void tearDown() {
+        gc.getTimeControl().shutdown();
+        GameRegistry.clear();
+    }
+
+    private void joinAll() {
+        for (String name : NAMES) {
+            AppCommunication c = new AppCommunication();
+            assertNull(gc.join(name, "sid-" + name, c));
+            comms.put(name, c);
+        }
+    }
+
+    private Player p(String name) {
+        return gc.findPlayer(name);
+    }
+
+    private static List<String> types(AppCommunication c) {
+        List<String> list = new ArrayList<>();
+        for (String m : c.getSentMessages()) {
+            list.add(JsonParser.parseString(m).getAsJsonObject().get("type").getAsString());
+        }
+        return list;
+    }
+
+    private static JsonObject last(AppCommunication c, String type) {
+        JsonObject found = null;
+        for (String m : c.getSentMessages()) {
+            JsonObject o = JsonParser.parseString(m).getAsJsonObject();
+            if (o.get("type").getAsString().equals(type)) {
+                found = o;
+            }
+        }
+        return found;
+    }
+
+    /**
+     * 1手進める：選択待ちがあれば弱いカードを選び、なければ手番の人が出せる組を探して出す（なければパス）。
+     */
+    private void step() {
+        if (!gc.getPendings().isEmpty()) {
+            GameControl.Pending pd = gc.getPendings().get(0);
+            gc.handleSelect(pd.player(), new ArrayList<>(pd.player().getHand().subList(0, pd.count())));
+            return;
+        }
+        Player cur = gc.getCurrentPlayer();
+        JudgeControl judge = new JudgeControl(gc.getGame());
+        int need = gc.getGame().getField().isEmpty() ? 1 : gc.getGame().getField().getLatest().size();
+        for (Card base : cur.getHand()) {
+            List<Card> set = new ArrayList<>();
+            for (Card c : cur.getHand()) {
+                if (set.size() < need && (c.isJoker() || (!base.isJoker() && c.getNumber() == base.getNumber()))) {
+                    set.add(c);
+                }
+            }
+            if (set.size() == need && judge.canPlay(cur, set)) {
+                assertTrue(gc.handlePlay(cur, set));
+                return;
+            }
+        }
+        gc.handlePass(cur);
+    }
+
+    /** 結果が出るまで進める */
+    private void playUntilResult() {
+        for (int i = 0; i < 2000 && !gc.isWaitingContinue(); i++) {
+            step();
+        }
+        assertTrue(gc.isWaitingContinue(), "ゲームが終わらなかった");
+    }
+
+    @Test
+    void 四人そろうと開始し_手札は53枚配られる() {
+        AppCommunication c = new AppCommunication();
+        assertNull(gc.join("taro", "sid-taro", c));
+        assertEquals(0, gc.getGame().getGameCount());
+        comms.put("taro", c);
+        for (String name : NAMES.subList(1, 4)) {
+            AppCommunication x = new AppCommunication();
+            assertNull(gc.join(name, null, x));
+            comms.put(name, x);
+        }
+        Game game = gc.getGame();
+        assertEquals(1, game.getGameCount());
+        assertEquals(GameState.PLAYING, game.getState());
+        int total = 0;
+        Set<String> roles = new HashSet<>();
+        for (Player pl : game.getPlayers()) {
+            total += pl.getHandCount();
+            roles.add(pl.getRole());
+        }
+        assertEquals(53, total);
+        assertEquals(4, roles.size()); // 役職は全員異なる
+        assertSame(game.getPlayers().get(0), gc.getCurrentPlayer()); // 手番1番が最初の親
+        JsonObject state = last(comms.get("hanako"), "STATE");
+        assertNotNull(state);
+        assertEquals("hanako", state.get("myName").getAsString());
+        assertEquals(p("hanako").getHandCount(), state.getAsJsonArray("myHand").size());
+    }
+
+    @Test
+    void 参加者以外_認証失敗_二重接続は拒否() {
+        assertNotNull(gc.join("unknown", null, new AppCommunication()));
+        assertNotNull(gc.join("taro", "wrong", new AppCommunication()));
+        assertNull(gc.join("taro", "sid-taro", new AppCommunication()));
+        assertNotNull(gc.join("taro", "sid-taro", new AppCommunication()));
+    }
+
+    @Test
+    void 手番以外の操作はエラー() {
+        joinAll();
+        Player not_turn = gc.getGame().getPlayers().get(1);
+        assertFalse(gc.handlePlay(not_turn, List.of(not_turn.getHand().get(0))));
+        assertTrue(types(comms.get(not_turn.getUserName())).contains("ERROR"));
+    }
+
+    @Test
+    void 全員パスで場が流れ_最後に出した人が親になる() {
+        joinAll();
+        Player first = gc.getCurrentPlayer();
+        assertTrue(gc.handlePlay(first, List.of(first.getStrongestCard())));
+        // 8切り・7渡し・10捨て・上がりにならない限り、残り3人がパスすると first が親になる
+        if (gc.getPendings().isEmpty() && !gc.getGame().getField().isEmpty()) {
+            for (int i = 0; i < 3; i++) {
+                gc.handlePass(gc.getCurrentPlayer());
+            }
+            assertSame(first, gc.getCurrentPlayer());
+            assertTrue(gc.getGame().getField().isEmpty());
+            assertSame(first, gc.getGame().getPhase().getParent());
+        }
+    }
+
+    @Test
+    void 一ゲーム通して遊べて_結果が出る() {
+        joinAll();
+        playUntilResult();
+        Set<Rank> ranks = new HashSet<>();
+        for (Player pl : gc.getGame().getPlayers()) {
+            assertNotNull(pl.getRank());
+            ranks.add(pl.getRank());
+        }
+        assertEquals(4, ranks.size());
+        JsonObject result = last(comms.get("jiro"), "RESULT");
+        assertNotNull(result);
+        assertEquals(4, result.getAsJsonArray("results").size());
+        assertFalse(result.get("saved").getAsBoolean()); // クライアント管理サーバなし
+    }
+
+    @Test
+    void ホスト以外は続行を選べない_続行するとカード交換から2戦目が始まる() {
+        joinAll();
+        playUntilResult();
+        Map<Rank, Player> by_rank = new LinkedHashMap<>();
+        for (Player pl : gc.getGame().getPlayers()) {
+            by_rank.put(pl.getRank(), pl);
+        }
+        Player not_host = p("hanako");
+        gc.handleContinue(not_host, true);
+        assertTrue(gc.isWaitingContinue());
+
+        gc.handleContinue(p("taro"), true);
+        assertEquals(2, gc.getGame().getGameCount());
+        assertEquals(2, gc.getPendings().size());
+        // 手番は前回の身分順
+        assertSame(by_rank.get(Rank.DAIHUGO), gc.getGame().getPlayers().get(0));
+        Player daihugo = by_rank.get(Rank.DAIHUGO);
+        Player daihinmin = by_rank.get(Rank.DAIHINMIN);
+        int before = daihugo.getHandCount();
+        // 大富豪は大貧民から最強2枚を受け取っている（ジョーカーは誰かが持っているはずなので、最強カードを確認）
+        for (GameControl.Pending pd : gc.getPendings()) {
+            gc.handleSelect(pd.player(), new ArrayList<>(pd.player().getHand().subList(0, pd.count())));
+        }
+        assertTrue(gc.getPendings().isEmpty());
+        assertEquals(before - 2, daihugo.getHandCount());
+        assertNotNull(gc.getCurrentPlayer());
+        assertSame(daihugo, gc.getCurrentPlayer());
+        int total = 0;
+        for (Player pl : gc.getGame().getPlayers()) {
+            total += pl.getHandCount();
+        }
+        assertEquals(53, total);
+        assertTrue(daihinmin.getHandCount() > 0);
+        playUntilResult();
+    }
+
+    @Test
+    void 終了を選ぶと全員にCLOSEDが届き_一覧から消える() {
+        joinAll();
+        playUntilResult();
+        gc.handleContinue(p("taro"), false);
+        assertEquals(GameState.FINISHED, gc.getGame().getState());
+        for (AppCommunication c : comms.values()) {
+            assertEquals("END", last(c, "CLOSED").get("reason").getAsString());
+        }
+        assertFalse(GameRegistry.find("123456").isPresent());
+    }
+
+    @Test
+    void 切断するとゲームを解散する() {
+        joinAll();
+        gc.onDisconnect(p("jiro"));
+        assertEquals(GameState.FINISHED, gc.getGame().getState());
+        assertEquals("DISCONNECT", last(comms.get("taro"), "CLOSED").get("reason").getAsString());
+        assertFalse(GameRegistry.find("123456").isPresent());
+    }
+
+    @Test
+    void 能力はフェーズに1度_場が流れると再び使える() {
+        joinAll();
+        Player cur = gc.getCurrentPlayer();
+        cur.setRole("D"); // 対象の選択がいらない役職で確認
+        gc.handleAbilityAction(cur, "{\"type\":\"ABILITY\"}");
+        assertTrue(cur.isAbilityUsed());
+        assertSame(cur, gc.getCurrentPlayer()); // 能力を使っても手番は続く
+        gc.handleAbilityAction(cur, "{\"type\":\"ABILITY\"}");
+        assertTrue(types(comms.get(cur.getUserName())).contains("ERROR"));
+        // 親がパス → 全員パスして場が流れると能力の使用状態がリセットされる
+        for (int i = 0; i < 4 && cur.isAbilityUsed(); i++) {
+            gc.handlePass(gc.getCurrentPlayer());
+        }
+        assertFalse(cur.isAbilityUsed());
+    }
+
+    @Test
+    void 時間切れ_場が空なら最弱カードを出し_場があればパス() {
+        joinAll();
+        Player first = gc.getCurrentPlayer();
+        int before = first.getHandCount();
+        gc.getTimeControl().onTimeout();
+        assertEquals(before - 1, first.getHandCount());
+        if (gc.getPendings().isEmpty() && !gc.getGame().getField().isEmpty()) {
+            Player second = gc.getCurrentPlayer();
+            int count = second.getHandCount();
+            gc.getTimeControl().onTimeout();
+            assertEquals(count, second.getHandCount());
+            assertTrue(gc.getGame().getPhase().hasPassed(second));
+        }
+    }
+
+    @Test
+    void 七渡しで次の人にカードが渡る() {
+        joinAll();
+        Game game = gc.getGame();
+        Player cur = gc.getCurrentPlayer();
+        Player next = game.getPlayers().get(1);
+        // 手番の人に7を持たせて出させる
+        Card seven = null;
+        for (Card c : Game.createDeck()) {
+            if (!c.isJoker() && c.getNumber() == 7) {
+                seven = c;
+                break;
+            }
+        }
+        for (Player pl : game.getPlayers()) {
+            if (pl.getHand().contains(seven)) {
+                pl.removeCard(seven);
+            }
+        }
+        cur.addCard(seven);
+        int cur_count = cur.getHandCount();
+        int next_count = next.getHandCount();
+        assertTrue(gc.handlePlay(cur, List.of(seven)));
+        assertEquals(1, gc.getPendings().size());
+        assertEquals(GameControl.SelectType.SEVEN_PASS, gc.getPendings().get(0).type());
+        // 他の人は操作できない
+        assertFalse(gc.handlePlay(next, List.of(next.getHand().get(0))));
+        gc.handleSelect(cur, List.of(cur.getHand().get(0)));
+        assertEquals(cur_count - 2, cur.getHandCount());
+        assertEquals(next_count + 1, next.getHandCount());
+        assertSame(next, gc.getCurrentPlayer());
+    }
+}

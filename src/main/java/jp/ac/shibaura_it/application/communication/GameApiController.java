@@ -1,0 +1,134 @@
+package jp.ac.shibaura_it.application.communication;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import jakarta.servlet.http.HttpServletRequest;
+import jp.ac.shibaura_it.application.control.GameControl;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * クライアント管理サーバ → アプリケーションサーバの REST API（クラス図にない補助クラス / UC007）。
+ *
+ * POST http://(アドレス):8081/app/api/games
+ *   本文: {"roomCode":"123456","host":"taro",
+ *          "members":[{"userName":"taro","sessionId":"xxx"},{"userName":"hanako","sessionId":"yyy"}, ...4人]}
+ *        （session_id は省略可。省略した場合は JOIN 時に照合しない。members は ["taro","hanako",...] でもよい）
+ *   応答: 201 {"roomCode":"123456","wsUrl":"ws://(アドレス):8081/app/game"}
+ *         400 入力が正しくない ／ 409 同じ合言葉のゲームが実行中
+ *   → クライアント管理サーバは wsUrl を4人に知らせ、各クライアントが接続して JOIN を送る
+ *
+ * GET http://(アドレス):8081/app/api/games/{room_code}
+ *   応答: 200 {"roomCode":"123456","state":"PLAYING","gameCount":1,"connected":4} ／ 404 該当なし
+ */
+@RestController
+@Profile("app")
+@RequestMapping("/api/games")
+public class GameApiController {
+
+    private static final MediaType JSON_UTF8 = new MediaType("application", "json", java.nio.charset.StandardCharsets.UTF_8);
+
+    /** 持ち時間（秒）。application-app.properties の app.time-limit で変えられる */
+    @Value("${app.time-limit:" + GameControl.DEFAULT_TIME_LIMIT + "}")
+    private int time_limit;
+
+    /** クライアント管理サーバの URL（application-app.properties の lobby.url。起動オプションで上書き可） */
+    @Value("${lobby.url:http://localhost:8080}")
+    private String lobby_url;
+
+    /** クライアントに知らせる WebSocket の URL の先頭。空ならリクエストのホスト名・ポートから作る */
+    @Value("${app.ws-base-url:}")
+    private String ws_base_url;
+
+    @PostMapping
+    public ResponseEntity<String> createGame(@RequestBody String body, HttpServletRequest request) {
+        String room_code;
+        String host;
+        List<String> names = new ArrayList<>();
+        Map<String, String> session_ids = new HashMap<>();
+        try {
+            JsonObject json = JsonParser.parseString(body).getAsJsonObject();
+            room_code = json.get("roomCode").getAsString();
+            host = json.get("host").getAsString();
+            JsonArray members = json.getAsJsonArray("members");
+            for (JsonElement e : members) {
+                if (e.isJsonObject()) {
+                    JsonObject m = e.getAsJsonObject();
+                    String name = m.get("userName").getAsString();
+                    names.add(name);
+                    if (m.has("sessionId") && !m.get("sessionId").isJsonNull()) {
+                        session_ids.put(name, m.get("sessionId").getAsString());
+                    }
+                } else {
+                    names.add(e.getAsString());
+                }
+            }
+        } catch (RuntimeException e) {
+            return error(HttpStatus.BAD_REQUEST, "リクエストの形式が正しくありません");
+        }
+        if (names.size() != 4 || new LinkedHashSet<>(names).size() != 4) {
+            return error(HttpStatus.BAD_REQUEST, "参加者は重複のない4人を指定してください");
+        }
+        if (!names.contains(host)) {
+            return error(HttpStatus.BAD_REQUEST, "ホストが参加者に含まれていません");
+        }
+
+        GameControl game_control = new GameControl(room_code, host, names, session_ids,
+                new LobbyApiClient(lobby_url), new Random(), time_limit);
+        if (!GameRegistry.register(room_code, game_control)) {
+            game_control.getTimeControl().shutdown();
+            return error(HttpStatus.CONFLICT, "同じ合言葉のゲームが実行中です");
+        }
+
+        JsonObject res = new JsonObject();
+        res.addProperty("roomCode", room_code);
+        res.addProperty("wsUrl", buildWsUrl(request));
+        return ResponseEntity.status(HttpStatus.CREATED).contentType(JSON_UTF8).body(res.toString());
+    }
+
+    @GetMapping("/{roomCode}")
+    public ResponseEntity<String> getGame(@PathVariable("roomCode") String room_code) {
+        GameControl gc = GameRegistry.find(room_code).orElse(null);
+        if (gc == null) {
+            return error(HttpStatus.NOT_FOUND, "ゲームがありません");
+        }
+        JsonObject res = new JsonObject();
+        res.addProperty("roomCode", room_code);
+        res.addProperty("state", gc.getGame().getState().name());
+        res.addProperty("gameCount", gc.getGame().getGameCount());
+        res.addProperty("connected", gc.getConnections().size());
+        return ResponseEntity.ok().contentType(JSON_UTF8).body(res.toString());
+    }
+
+    private String buildWsUrl(HttpServletRequest request) {
+        if (ws_base_url != null && !ws_base_url.isBlank()) {
+            String base = ws_base_url.endsWith("/") ? ws_base_url.substring(0, ws_base_url.length() - 1) : ws_base_url;
+            return base + "/game";
+        }
+        return "ws://" + request.getServerName() + ":" + request.getServerPort() + request.getContextPath() + "/game";
+    }
+
+    private static ResponseEntity<String> error(HttpStatus status, String message) {
+        JsonObject res = new JsonObject();
+        res.addProperty("error", message);
+        return ResponseEntity.status(status).contentType(JSON_UTF8).body(res.toString());
+    }
+}
