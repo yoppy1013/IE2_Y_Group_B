@@ -60,4 +60,14 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!-- クライアント管理サーバの jar を作る（mvn package -Pclientmanagement） -->
+        <profile>
+            <id>clientmanagement</id>
+            <properties>
+                <start-class>jp.ac.shibaura_it.clientmanagement.ClientManagementMain</start-class>
+            </properties>
+        </profile>
+    </profiles>
+
 </project>
