@@ -44,7 +44,7 @@ public class AccountControl {
         //       1. findAccount(userName) でアカウントを照合し、ないかパスワードが違えば
         //          "ユーザ名またはパスワードが違います" を返す
         //       2. 合っていれば loginUserList.add(new LoginUser(userName, sessionId)) でログイン状態にする
-        return "success";
+        return "ログインは現在利用できません";
     }
 
     public void logout(LoginUser loginUser) {
