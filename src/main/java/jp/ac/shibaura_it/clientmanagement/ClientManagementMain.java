@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * クライアント管理サーバの起動クラス（Spring Boot）。
  * <p>
- * クライアントとの WebSocket（ws://localhost:8080/lobby/ws）を受け付ける。
+ * クライアントとの WebSocket（ws://localhost:8083/lobby/ws）を受け付ける。
  * ClientManagementCommunication は WebSocketConfigurer なので、Bean にして {@code @EnableWebSocket} を付けると
  * 自分を /lobby/ws に登録する。
  * <p>
@@ -30,14 +30,17 @@ import java.util.Map;
 @EnableWebSocket
 public class ClientManagementMain {
 
-    /** アプリケーションサーバ（8081）・クライアント（8082）と重ならない番号にする */
-    public static final String SERVER_PORT = "8080";
+    /**
+     * アプリケーションサーバ（8081）・クライアント（8082）と重ならない番号にする。
+     * 8080 はほかのソフトがよく使っていて起動に失敗しやすいので避けた
+     */
+    public static final String SERVER_PORT = "8083";
 
     public static void main(String[] args) {
         SpringApplication application = new SpringApplication(ClientManagementMain.class);
         application.setAdditionalProfiles("clientmanagement");
         // 3つのプログラムで application.properties が共通なので、このサーバの設定はここで決める
-        // （起動オプション --server.port=8180 などで上書きできる）
+        // （起動オプション --server.port=8183 などで上書きできる）
         application.setDefaultProperties(Map.of(
                 "server.port", SERVER_PORT,
                 "spring.main.banner-mode", "off"));
