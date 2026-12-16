@@ -37,7 +37,8 @@ public class MemoryDatabase implements Database {
     @Override
     public synchronized boolean saveMatchResults(List<ResultData> results) {
         if (results == null || results.isEmpty()
-                || results.stream().anyMatch(r -> r == null || r.getUserName() == null)) {
+                || results.stream().anyMatch(r -> r == null || r.getUserName() == null
+                        || !accounts.containsKey(r.getUserName()))) {
             return false;
         }
         for (ResultData result : results) {
