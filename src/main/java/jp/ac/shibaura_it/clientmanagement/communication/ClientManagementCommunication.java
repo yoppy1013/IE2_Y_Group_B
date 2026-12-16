@@ -8,6 +8,12 @@ import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializer;
+import jp.ac.shibaura_it.clientmanagement.control.AccountControl;
+import jp.ac.shibaura_it.clientmanagement.control.ClientManagementText;
+import jp.ac.shibaura_it.clientmanagement.control.DisconnectControl;
+import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
+import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.DataAccessException;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.entity.Room;
@@ -30,6 +36,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -60,19 +67,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * </pre>
  * 接続先は {@code ws://<CMのアドレス>:8080/lobby/ws}（ポート 8080、context-path なし。ポートは起動クラスの server.port で決まる）。
  *
- * <h2>判断待ちのところ</h2>
- * 次のものは担当範囲外のクラスに関わるので、まだ実装していない（「判断待ち」と書いた箇所）。
+ * <h2>Control の呼び出し</h2>
+ * 受信したメッセージは、type ごとに Control（AccountControl・RoomControl・ResultControl・DisconnectControl）に振り分ける。
+ * Control は {@link #setControls} で渡す（ClientManagementConfig が行う）。
+ * Control を渡していないとき（単体テストなど）は、これまでどおりログに出すだけにする。
+ *
+ * <h2>まだ決まっていないところ</h2>
  * <ol>
- *   <li>受信したメッセージから Control（RoomControl・AccountControl など）を呼び出す部分。
- *       今は protected のメソッド（onCreateRoom など）でログに出すだけ。呼び出し方はシーケンス図どおりにコメントで書いてある。</li>
- *   <li>新規登録・ログイン・ログアウト・ゲーム開始・戦績確認の type。名前が決まっていないので、仮の名前の定数
- *       （SIGN_UP など）だけを置いてある。JOIN_ROOM の合言葉のキー名（KEY_ROOM_PASSWORD）も仮。</li>
- *   <li>DB へのアクセス（設計図の connection、findAccount、saveAccount、findMatchResults、saveMatchResult）。
- *       SQL を組み立てるクラスの分け方と、Account・MatchResult の型が決まっていないため。</li>
- *   <li>App → CM の REST の受け口（POST /api/results、POST /api/rooms/{room_code}/finish）。今は作らない。</li>
  *   <li>接続元（Origin）の制限。突合までは制限しない。</li>
  * </ol>
- * そのため、今の状態では Control や DB のクラスがなくてもコンパイルでき、班のビルドを壊さない。
  *
  * <h2>メッセージの形式</h2>
  * <pre>{"type":"JOIN_ROOM","data":{...}}</pre>
@@ -93,23 +96,33 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     public static final String LEFT_ROOM = "LEFT_ROOM";
     public static final String ROOM_DISSOLVED = "ROOM_DISSOLVED";
 
-    /*
-     * 仮の type（班でまだ決まっていない。名前が決まったら直す。一覧は IE2_ref の「班の判断事項.md」）。
-     * まだ振り分けていない（receiveMessage では「対応していない type」として無視する）。
-     * Control（AccountControl・RoomControl・ResultControl）ができたら case を足す。
-     */
-    /** 仮：新規登録（UC001。クライアント → CM、ログイン前でも受け付ける） */
+    /** 新規登録（UC001。クライアント → CM、ログイン前でも受け付ける）。data：{"userName","password"} */
     public static final String SIGN_UP = "SIGN_UP";
-    /** 仮：ログイン（UC002。クライアント → CM、ログイン前でも受け付ける） */
+    /** ログイン（UC002。クライアント → CM、ログイン前でも受け付ける）。data：{"userName","password"} */
     public static final String LOGIN = "LOGIN";
-    /** 仮：ログアウト（UC003。クライアント → CM） */
+    /** ログアウト（UC003。クライアント → CM） */
     public static final String LOGOUT = "LOGOUT";
-    /** 仮：ゲーム開始（UC007。ホストのクライアント → CM） */
+    /** ゲーム開始（UC007。ホストのクライアント → CM） */
     public static final String START_GAME = "START_GAME";
-    /** 仮：戦績確認（UC008。クライアント → CM） */
+    /** 戦績確認（UC008。クライアント → CM） */
     public static final String GET_RESULTS = "GET_RESULTS";
 
-    /** 仮：JOIN_ROOM の data の中の合言葉のキー名（班でまだ決まっていない） */
+    /** CM → クライアントの返事。data：{"result":"SUCCESS" または失敗の理由, "message":"画面に出す文言"} */
+    public static final String SIGN_UP_RESULT = "SIGN_UP_RESULT";
+    /** data：{"result","message","userName"} */
+    public static final String LOGIN_RESULT = "LOGIN_RESULT";
+    /** data：{"result","message"} */
+    public static final String LOGOUT_RESULT = "LOGOUT_RESULT";
+    /** ゲームが始まった（メンバー全員へ）。data：{"roomCode","wsUrl","sessionId"}。受け取ったら App に接続して JOIN を送る */
+    public static final String GAME_STARTED = "GAME_STARTED";
+    /** ゲームを開始できなかった（ホストへ）。data：{"result","message"} */
+    public static final String START_FAILED = "START_FAILED";
+    /** 戦績（UC008）。data：{"result", ResultControl.getResults の中身} */
+    public static final String RESULTS = "RESULTS";
+    /** 操作できなかった理由。data：{"result","message"} */
+    public static final String ERROR = "ERROR";
+
+    /** JOIN_ROOM・ROOM_UPDATED の data の中のルームID（合言葉）のキー名 */
     public static final String KEY_ROOM_PASSWORD = "roomPassword";
 
     /** App への REST 要求のタイムアウト */
@@ -131,7 +144,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     private static final int MASK_MAX_DEPTH = 64;
 
     // ---- 設計図の属性 ----
-    // private Connection connection;  // 判断待ち：DB アクセスの分け方が決まってから追加する
+    // 設計図の connection（DB への接続）は、databaseserver パッケージの DatabaseServerCommunication が持つ
 
     /** App の REST の基準 URL（例：http://localhost:8081/app） */
     private final String app_server_url;
@@ -142,6 +155,12 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /** セッションIDから LoginUser を探すため（UC004〜006 の findBySessionId）。AccountControl と同じものを渡す */
     private final LoginUserList login_user_list;
+
+    /** 受信したメッセージの振り分け先（{@link #setControls} で渡す。渡していなければ null） */
+    private volatile AccountControl account_control;
+    private volatile RoomControl room_control;
+    private volatile ResultControl result_control;
+    private volatile DisconnectControl disconnect_control;
 
     /** セッションID → WebSocket のセッション（接続中のものだけ） */
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
@@ -176,6 +195,18 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(REST_TIMEOUT)
                 .build();
+    }
+
+    /**
+     * 受信したメッセージの振り分け先を渡す（ClientManagementConfig が起動時に1回呼ぶ）。
+     * Control も送信のためにこのクラスを使うので、コンストラクタではなく後から渡す。
+     */
+    public void setControls(AccountControl account_control, RoomControl room_control,
+                            ResultControl result_control, DisconnectControl disconnect_control) {
+        this.account_control = account_control;
+        this.room_control = room_control;
+        this.result_control = result_control;
+        this.disconnect_control = disconnect_control;
     }
 
     // ------------------------------------------------------------------
@@ -235,24 +266,29 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         JsonObject data = envelope.has("data") && envelope.get("data").isJsonObject()
                 ? envelope.getAsJsonObject("data") : new JsonObject();
 
-        // UC004〜006：セッションIDからログインユーザを特定する
+        // セッションIDからログインユーザを特定する（ログイン前なら null）
         LoginUser login_user = login_user_list.findBySessionId(session_id);
 
         try {
             switch (type) {
-                case CREATE_ROOM, JOIN_ROOM, LEAVE_ROOM -> {
+                // ログイン前でも受け付ける
+                case SIGN_UP -> onSignUp(session_id, data);
+                case LOGIN -> onLogin(session_id, data);
+                // ログインしていないと受け付けない
+                case LOGOUT, CREATE_ROOM, JOIN_ROOM, LEAVE_ROOM, START_GAME, GET_RESULTS -> {
                     if (login_user == null) {
                         LOG.warn("ログインしていないセッションからの {} を無視しました（{}）", type, session_id);
                         return;
                     }
                     switch (type) {
+                        case LOGOUT -> onLogout(login_user, data);
                         case CREATE_ROOM -> onCreateRoom(login_user, data);
                         case JOIN_ROOM -> onJoinRoom(login_user, data);
-                        default -> onLeaveRoom(login_user, data);
+                        case LEAVE_ROOM -> onLeaveRoom(login_user, data);
+                        case START_GAME -> onStartGame(login_user, data);
+                        default -> onGetResults(login_user, data);
                     }
                 }
-                // 判断待ち：新規登録・ログイン・ログアウト・ゲーム開始・戦績確認の type 名が未決定。
-                // 決まったらここに case を足し、AccountControl などを呼ぶ（ログイン前でも受け付ける type に注意）。
                 default -> LOG.warn("対応していない type です：{}（{}）", type, session_id);
             }
         } catch (RuntimeException e) {
@@ -260,40 +296,128 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         }
     }
 
-    /**
-     * UC004：ルームを作成する。
-     * 判断待ち：RoomControl ができたら、次の呼び出しを有効にする。
-     * <pre>
-     * Room room = room_control.createRoom(login_user);
-     * // ROOM_UPDATED を RoomControl が送るか、ここで送るかも決める（UC004 の 4.1）
-     * </pre>
-     */
+    // ------------------------------------------------------------------
+    // type ごとの処理（Control を呼び、本人に返事を送る）
+    // ------------------------------------------------------------------
+
+    /** UC001：新規登録。返事は SIGN_UP_RESULT */
+    protected void onSignUp(String session_id, JsonObject data) {
+        if (account_control == null) {
+            LOG.info("SIGN_UP を受信（AccountControl が未設定）：{}", session_id);
+            return;
+        }
+        AccountControl.Result result = account_control.signUp(getString(data, "userName"), getString(data, "password"));
+        sendMessageToSession(session_id, createMessage(SIGN_UP_RESULT, resultData(result.result(), result.message())));
+    }
+
+    /** UC002：ログイン。返事は LOGIN_RESULT */
+    protected void onLogin(String session_id, JsonObject data) {
+        if (account_control == null) {
+            LOG.info("LOGIN を受信（AccountControl が未設定）：{}", session_id);
+            return;
+        }
+        AccountControl.Result result = account_control.login(
+                getString(data, "userName"), getString(data, "password"), session_id);
+        Map<String, Object> reply = resultData(result.result(), result.message());
+        if (result.isSuccess()) {
+            reply.put("userName", result.login_user().getUserName());
+        }
+        sendMessageToSession(session_id, createMessage(LOGIN_RESULT, reply));
+    }
+
+    /** UC003：ログアウト。ルームに入っていれば先に退出させる。返事は LOGOUT_RESULT */
+    protected void onLogout(LoginUser login_user, JsonObject data) {
+        if (account_control == null || room_control == null) {
+            LOG.info("LOGOUT を受信（Control が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        if (login_user.isInRoom()) {
+            room_control.leaveRoom(login_user, false);
+        }
+        account_control.logout(login_user);
+        // ログアウトすると login_user_list から消えるので、セッションIDで送る
+        sendMessageToSession(login_user.getSessionId(), createMessage(LOGOUT_RESULT, resultData(AccountControl.SUCCESS, "")));
+    }
+
+    /** UC004：ルームを作成する。成功したら RoomControl が ROOM_UPDATED を送る */
     protected void onCreateRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("CREATE_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (room_control == null) {
+            LOG.info("CREATE_ROOM を受信（RoomControl が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        RoomControl.Result result = room_control.createRoom(login_user);
+        if (!result.isSuccess()) {
+            sendMessage(login_user, createMessage(ERROR, resultData(result.result(), result.message())));
+        }
     }
 
-    /**
-     * UC005：ルームに参加する。
-     * 判断待ち：RoomControl ができたら、次の呼び出しを有効にする。
-     * <pre>
-     * String room_password = data.get(KEY_ROOM_PASSWORD).getAsString(); // キー名は仮
-     * String result = room_control.joinRoom(login_user, room_password);
-     * // result が SUCCESS 以外なら JOIN_FAILED を返す（UC005 の E1）。送るのはここか RoomControl か決める
-     * </pre>
-     */
+    /** UC005：ルームに参加する。成功したら RoomControl が ROOM_UPDATED を送る。失敗したら JOIN_FAILED */
     protected void onJoinRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("JOIN_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (room_control == null) {
+            LOG.info("JOIN_ROOM を受信（RoomControl が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        RoomControl.Result result = room_control.joinRoom(login_user, getString(data, KEY_ROOM_PASSWORD));
+        if (!result.isSuccess()) {
+            sendMessage(login_user, createMessage(JOIN_FAILED, resultData(result.result(), result.message())));
+        }
     }
 
-    /**
-     * UC006：ルームから退出する。ホストが退出したらルームを解散する（RoomControl.leaveRoom の中で行う）。
-     * 判断待ち：RoomControl ができたら、次の呼び出しを有効にする。
-     * <pre>
-     * room_control.leaveRoom(login_user);
-     * </pre>
-     */
+    /** UC006：ルームから退出する。本人には LEFT_ROOM。ホストが退出したら、他のメンバーに RoomControl が ROOM_DISSOLVED を送る */
     protected void onLeaveRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("LEAVE_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (room_control == null) {
+            LOG.info("LEAVE_ROOM を受信（RoomControl が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        RoomControl.Result result = room_control.leaveRoom(login_user, false);
+        if (result.isSuccess()) {
+            sendMessage(login_user, createMessage(LEFT_ROOM, null));
+        } else {
+            sendMessage(login_user, createMessage(ERROR, resultData(result.result(), result.message())));
+        }
+    }
+
+    /** UC007：ゲームを開始する。成功したら RoomControl が全員に GAME_STARTED を送る。失敗したら START_FAILED */
+    protected void onStartGame(LoginUser login_user, JsonObject data) {
+        if (room_control == null) {
+            LOG.info("START_GAME を受信（RoomControl が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        RoomControl.Result result = room_control.startGame(login_user);
+        if (!result.isSuccess()) {
+            sendMessage(login_user, createMessage(START_FAILED, resultData(result.result(), result.message())));
+        }
+    }
+
+    /** UC008：戦績を確認する。返事は RESULTS */
+    protected void onGetResults(LoginUser login_user, JsonObject data) {
+        if (result_control == null) {
+            LOG.info("GET_RESULTS を受信（ResultControl が未設定）：{}", login_user.getUserName());
+            return;
+        }
+        Map<String, Object> reply;
+        try {
+            reply = resultData(AccountControl.SUCCESS, "");
+            reply.putAll(result_control.getResults(login_user.getUserName()));
+        } catch (DataAccessException e) {
+            LOG.warn("戦績を読み込めませんでした（{}）", login_user.getUserName(), e);
+            reply = resultData(AccountControl.DB_ERROR, ClientManagementText.STATS_ERROR);
+        }
+        sendMessage(login_user, createMessage(RESULTS, reply));
+    }
+
+    /** {"result":..., "message":...} の data を作る（あとから項目を足せる） */
+    private static Map<String, Object> resultData(String result, String message) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("result", result);
+        data.put("message", message == null ? "" : message);
+        return data;
+    }
+
+    /** data から文字列を取り出す。ないとき・文字列でないときは null */
+    private static String getString(JsonObject data, String key) {
+        JsonElement element = data.get(key);
+        return element instanceof JsonPrimitive primitive && primitive.isString() ? primitive.getAsString() : null;
     }
 
     @Override
@@ -319,14 +443,14 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /**
      * 切断されたとき（正常に閉じた場合も、想定外に切れた場合も）に、1つの接続につき1回だけ呼ばれる。
-     * 判断待ち：DisconnectControl ができたら、次の呼び出しを有効にする。
-     * <pre>
-     * disconnect_control.handleDisconnect(session_id);
-     * // ホストが切断した場合もルームを解散する（DisconnectControl → RoomControl）
-     * </pre>
+     * ルームから退出させ（ホストならルームを解散する）、ログアウトさせる（DisconnectControl）。
      */
     protected void onDisconnect(String session_id) {
-        LOG.info("切断を検知（DisconnectControl の実装待ち）：{}", session_id);
+        if (disconnect_control == null) {
+            LOG.info("切断を検知（DisconnectControl が未設定）：{}", session_id);
+            return;
+        }
+        disconnect_control.handleDisconnect(session_id);
     }
 
     // ------------------------------------------------------------------
@@ -354,8 +478,18 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         if (login_user == null) {
             return false;
         }
-        String session_id = login_user.getSessionId();
-        WebSocketSession session = sessions.get(session_id);
+        return sendMessageToSession(login_user.getSessionId(), msg);
+    }
+
+    /**
+     * セッションIDを指定して送信する（ログイン前の人への返事に使う。SIGN_UP_RESULT・LOGIN_RESULT など）。
+     * 戻り値などは {@link #sendMessage(LoginUser, String)} と同じ。
+     */
+    public boolean sendMessageToSession(String session_id, String msg) {
+        if (msg == null) {
+            throw new IllegalArgumentException("msg は null にできません");
+        }
+        WebSocketSession session = session_id == null ? null : sessions.get(session_id);
         if (session == null || !session.isOpen()) {
             LOG.warn("送信先がありません（{}）：{}", session_id, maskForLog(msg));
             return false;
@@ -540,7 +674,6 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * 大文字小文字を問わず password で終わるキー（password、userPassword、PASSWORD など）を伏せる。
      * ただし合言葉のキー {@link #KEY_ROOM_PASSWORD}（roomPassword）は伏せない。
      * <p>
-     * 仮。キー名が決まったら直す（班の判断事項 項目 9・11）。
      */
     static boolean isSecretKey(String key) {
         return !KEY_ROOM_PASSWORD.equals(key) && key.toLowerCase(Locale.ROOT).endsWith("password");
