@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 
 /**
@@ -23,7 +24,7 @@ import java.util.Properties;
  * 使う表（班で作成済み）：
  * <ul>
  *   <li>users(id, username, password_hash, created_at)</li>
- *   <li>games(id, played_at)：1回のゲーム</li>
+ *   <li>games(id, played_at, room_code, game_count)：1回のゲーム</li>
  *   <li>game_results(id, game_id, user_id, finish_rank, title, role)：ゲームごとの各ユーザの結果。title は順位から自動で決まる</li>
  * </ul>
  * パスワードは "sha256$ソルト$ハッシュ" の形で users.password_hash に入れる（{@link UserData#toStoredHash()}）。
@@ -67,9 +68,9 @@ public class MySqlDatabase implements Database {
      */
     public void checkConnection() {
         try (Connection connection = open(); Statement statement = connection.createStatement()) {
-            statement.executeQuery("SELECT 1 FROM users, games, game_results LIMIT 0").close();
+            statement.executeQuery("SELECT games.room_code, games.game_count FROM users, games, game_results LIMIT 0").close();
         } catch (SQLException e) {
-            throw new DatabaseException("DB に接続できないか、表（users・games・game_results）がありません：" + e.getMessage(), e);
+            throw new DatabaseException("DB に接続できないか、必要な表・列がありません：" + e.getMessage(), e);
         }
     }
 
@@ -119,7 +120,7 @@ public class MySqlDatabase implements Database {
         if (userName == null) {
             return List.of();
         }
-        String sql = "SELECT g.id, g.played_at, r.finish_rank, r.role"
+        String sql = "SELECT g.room_code, g.game_count, g.played_at, r.finish_rank, r.role"
                 + " FROM game_results r"
                 + " JOIN games g ON g.id = r.game_id"
                 + " JOIN users u ON u.id = r.user_id"
@@ -133,8 +134,8 @@ public class MySqlDatabase implements Database {
                     int order = row.getInt("finish_rank");
                     Timestamp playedAt = row.getTimestamp("played_at");
                     results.add(new ResultData(
-                            null, // 合言葉は DB に保存していない
-                            row.getInt("id"), // 何回目のゲームかの代わりに対戦ID
+                            row.getString("room_code"),
+                            row.getInt("game_count"),
                             playedAt == null ? null : playedAt.toLocalDateTime().format(FINISHED_AT),
                             userName,
                             order >= 1 && order <= RANK_NAMES.length ? RANK_NAMES[order - 1] : null,
@@ -158,7 +159,9 @@ public class MySqlDatabase implements Database {
             return false;
         }
         for (ResultData result : results) {
-            if (result == null || result.getUserName() == null || result.getRole() == null) {
+            if (result == null || result.getUserName() == null || result.getRole() == null
+                    || !Objects.equals(result.getRoomCode(), results.get(0).getRoomCode())
+                    || result.getGameCount() != results.get(0).getGameCount()) {
                 return false;
             }
         }
@@ -170,7 +173,7 @@ public class MySqlDatabase implements Database {
                     connection.rollback();
                     return false;
                 }
-                int gameId = insertGame(connection, results.get(0).getFinishedAt());
+                int gameId = insertGame(connection, results.get(0));
                 String sql = "INSERT INTO game_results (game_id, user_id, finish_rank, role) VALUES (?, ?, ?, ?)";
                 try (PreparedStatement statement = connection.prepareStatement(sql)) {
                     for (ResultData result : results) {
@@ -216,12 +219,16 @@ public class MySqlDatabase implements Database {
     }
 
     /** games に1行入れて、その id を返す。finishedAt が読めなければ今の日時にする（DB の既定値） */
-    private static int insertGame(Connection connection, String finishedAt) throws SQLException {
-        LocalDateTime playedAt = parseFinishedAt(finishedAt);
-        String sql = playedAt == null ? "INSERT INTO games () VALUES ()" : "INSERT INTO games (played_at) VALUES (?)";
+    private static int insertGame(Connection connection, ResultData result) throws SQLException {
+        LocalDateTime playedAt = parseFinishedAt(result.getFinishedAt());
+        String sql = playedAt == null
+                ? "INSERT INTO games (room_code, game_count) VALUES (?, ?)"
+                : "INSERT INTO games (room_code, game_count, played_at) VALUES (?, ?, ?)";
         try (PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            statement.setString(1, result.getRoomCode());
+            statement.setInt(2, result.getGameCount());
             if (playedAt != null) {
-                statement.setTimestamp(1, Timestamp.valueOf(playedAt));
+                statement.setTimestamp(3, Timestamp.valueOf(playedAt));
             }
             statement.executeUpdate();
             try (ResultSet keys = statement.getGeneratedKeys()) {
