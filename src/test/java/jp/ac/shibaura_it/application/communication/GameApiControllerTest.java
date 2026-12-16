@@ -11,6 +11,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameApiControllerTest {
@@ -48,5 +49,22 @@ class GameApiControllerTest {
                 controller.cancelGame(ROOM_CODE, "{\"userName\":\"taro\",\"gameToken\":\"game-token-taro\"}")
                         .getStatusCode());
         assertFalse(GameRegistry.find(ROOM_CODE).isPresent());
+    }
+
+    @Test
+    void cancelGame_doesNotCancelAfterPlayersHaveJoined() {
+        GameControl game = new GameControl(ROOM_CODE, "taro",
+                List.of("taro", "hanako", "jiro", "saburo"), TOKENS, null, new Random(1), 0);
+        assertTrue(GameRegistry.register(ROOM_CODE, game));
+        for (String userName : List.of("taro", "hanako", "jiro", "saburo")) {
+            assertNull(game.join(userName, TOKENS.get(userName), new AppCommunication()));
+        }
+
+        assertEquals(HttpStatus.FORBIDDEN,
+                new GameApiController().cancelGame(ROOM_CODE,
+                                "{\"userName\":\"taro\",\"gameToken\":\"game-token-taro\"}")
+                        .getStatusCode());
+        assertTrue(GameRegistry.find(ROOM_CODE).isPresent());
+        game.getTimeControl().shutdown();
     }
 }

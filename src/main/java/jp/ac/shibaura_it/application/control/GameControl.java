@@ -183,6 +183,7 @@ public final class GameControl {
         String expected = expected_game_tokens.get(user_name);
         if (game.getHost() == null || !game.getHost().getUserName().equals(user_name)
                 || expected == null || !expected.equals(game_token)
+                || game.getGameCount() != 0 || !connections.isEmpty()
                 || !GameRegistry.remove(game.getRoomCode(), this)) {
             return false;
         }
