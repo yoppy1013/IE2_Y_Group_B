@@ -354,8 +354,18 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         if (login_user == null) {
             return false;
         }
-        String session_id = login_user.getSessionId();
-        WebSocketSession session = sessions.get(session_id);
+        return sendMessageToSession(login_user.getSessionId(), msg);
+    }
+
+    /**
+     * セッションIDを指定して送信する（ログイン前の接続にも送れる）。
+     * 戻り値などは {@link #sendMessage(LoginUser, String)} と同じ。
+     */
+    public boolean sendMessageToSession(String session_id, String msg) {
+        if (msg == null) {
+            throw new IllegalArgumentException("msg は null にできません");
+        }
+        WebSocketSession session = session_id == null ? null : sessions.get(session_id);
         if (session == null || !session.isOpen()) {
             LOG.warn("送信先がありません（{}）：{}", session_id, maskForLog(msg));
             return false;
