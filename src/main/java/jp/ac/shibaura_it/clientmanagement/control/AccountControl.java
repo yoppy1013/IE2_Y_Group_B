@@ -4,53 +4,69 @@ import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.communication.ClientManagementCommunication;
 
-import java.util.Objects;
-
 public class AccountControl {
     private LoginUserList loginUserList;
     private ClientManagementCommunication dbCommunication;
 
     public AccountControl(LoginUserList loginUserList, ClientManagementCommunication dbCommunication) {
         this.loginUserList = loginUserList;
-        this.dbCommunication = this.dbCommunication;
+        this.dbCommunication = dbCommunication;
     }
 
 
+    /**
+     * 新規登録する（UC001）。登録だけで、ログイン状態にはしない（loginUserList には入れない）。
+     *
+     * @return 成功なら "success"、失敗ならエラーメッセージ
+     */
     public String signUp(String userName, String password) {
-        String login;
-        return validateInput(userName, password);
-        login = LoginUserList.add(userName, password);
-        if (Objects.equals(login, "FALL")) {
-            return "ログインに失敗しました";
-        }else {
-            dbCommunication.saveAccount(userName, password);
+        String validationError = validateInput(userName, password);
+        if (validationError != null) {
+            return validationError;
         }
-        return "SUCCESS";
+        // TODO: DB アクセスができたら実装する（ClientManagementCommunication の findAccount・saveAccount。まだ未実装）
+        //       1. findAccount(userName) で同じユーザ名があれば "このユーザーネームは既に使用されています" を返す
+        //       2. なければ saveAccount(userName, password) で保存する
+        return "success";
     }
 
+    /**
+     * ログインする（UC002）。
+     *
+     * @return 成功なら "success"、失敗ならエラーメッセージ
+     */
     public String login(String userName, String password, String sessionId) {
         String validationError = validateInput(userName, password);
         if (validationError != null) {
             return validationError;
         }
-        // TODO: dbCommunication で認証し、成功したら loginUserList に追加
-        return "SUCCESS";
+        // TODO: DB アクセスができたら実装する（ClientManagementCommunication の findAccount。まだ未実装）
+        //       1. findAccount(userName) でアカウントを照合し、ないかパスワードが違えば
+        //          "ユーザ名またはパスワードが違います" を返す
+        //       2. 合っていれば loginUserList.add(new LoginUser(userName, sessionId)) でログイン状態にする
+        return "success";
     }
 
     public void logout(LoginUser loginUser) {
         if (loginUser != null) {
-            loginUserList.removeLoginUser(loginUser);
+            loginUserList.remove(loginUser);
         }
     }
 
+    /**
+     * ユーザ名とパスワードの形式を確かめる。
+     *
+     * @return 問題なければ null、問題があればエラーメッセージ
+     */
     public String validateInput(String userName, String password) {
         if (userName == null || userName.isBlank() || password == null || password.isBlank()) {
-            return "ユーザー名とパスワードを入力してください";
+            return "ユーザーネームとパスワードを入力してください";
         }
-        if (userName.length() < 20 || password.length() < 20) {
-            return "ユーザ名とパスワードは英数字2o文字以内で入力してください";
+        // 設計書（UC001）のメッセージは「全角英数字」だが、半角英数字（A-Z, a-z, 0-9）で確かめている
+        if (!userName.matches("[A-Za-z0-9]{1,20}") || !password.matches("[A-Za-z0-9]{1,20}")) {
+            return "ユーザーネームとパスワードは半角英数字20文字以内で入力してください";
         }
-        return "SUCCESS";
+        return null;
     }
 
     public LoginUserList getLoginUserList() {
