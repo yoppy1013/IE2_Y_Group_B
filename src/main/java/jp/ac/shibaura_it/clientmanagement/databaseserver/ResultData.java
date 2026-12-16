@@ -25,13 +25,22 @@ public class ResultData {
     /** 上がった順位（1〜4） */
     private final int order;
 
+    /** 役職（A〜D など）。App が送ってこないときは null。MySQL の game_results.role は必須 */
+    private final String role;
+
     public ResultData(String roomCode, int gameCount, String finishedAt, String userName, String rank, int order) {
+        this(roomCode, gameCount, finishedAt, userName, rank, order, null);
+    }
+
+    public ResultData(String roomCode, int gameCount, String finishedAt, String userName, String rank, int order,
+                      String role) {
         this.roomCode = roomCode;
         this.gameCount = gameCount;
         this.finishedAt = finishedAt;
         this.userName = userName;
         this.rank = rank;
         this.order = order;
+        this.role = role;
     }
 
     public String getRoomCode() {
@@ -56,6 +65,10 @@ public class ResultData {
 
     public int getOrder() {
         return order;
+    }
+
+    public String getRole() {
+        return role;
     }
 
     /** @return 1番に上がった（大富豪になった）なら true。勝率の「勝ち」として数える */

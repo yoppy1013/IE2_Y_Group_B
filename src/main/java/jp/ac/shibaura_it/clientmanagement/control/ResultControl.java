@@ -8,8 +8,7 @@ import java.util.List;
 /**
  * 戦績の取得・保存と、勝率の計算を行う（UC008）。
  * <p>
- * DB へのアクセス（ClientManagementCommunication の findMatchResults・saveMatchResult）がまだないので、
- * getResults・saveResults は TODO にしてある。
+ * DB に接続できないときは、getResults・saveResults から DatabaseException がそのまま出る。
  */
 public class ResultControl {
     private ClientManagementCommunication dbCommunication;
@@ -31,21 +30,16 @@ public class ResultControl {
     }
 
     /**
-     * 戦績を保存する（App からゲームの結果を受け取ったとき）。
+     * 1回のゲームの戦績（参加者全員分）を保存する（App からゲームの結果を受け取ったとき）。
+     * 全員分をまとめて保存し、1人でも保存できなければ何も保存しない。
      *
      * @return 保存できたら true
      */
     public boolean saveResults(List<ResultData> results) {
-        if (results == null || results.isEmpty()) {
+        if (results == null || results.isEmpty() || results.contains(null)) {
             return false;
         }
-        boolean saved = true;
-        for (ResultData result : results) {
-            if (result == null || !dbCommunication.saveMatchResult(result)) {
-                saved = false;
-            }
-        }
-        return saved;
+        return dbCommunication.saveMatchResults(results);
     }
 
     /**

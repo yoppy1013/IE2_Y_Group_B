@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
 import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.DatabaseException;
 import jp.ac.shibaura_it.clientmanagement.databaseserver.ResultData;
 import jp.ac.shibaura_it.clientmanagement.entity.Room;
 import jp.ac.shibaura_it.clientmanagement.entity.RoomList;
@@ -51,9 +52,18 @@ public class LobbyApiController {
                         finishedAt,
                         row.get("userName").getAsString(),
                         row.get("rank").getAsString(),
-                        row.get("order").getAsInt()));
+                        row.get("order").getAsInt(),
+                        // 役職（MySQL の game_results.role は必須）。App が送ってこなければ null
+                        row.has("role") && !row.get("role").isJsonNull() ? row.get("role").getAsString() : null));
             }
-            if (!resultControl.saveResults(results)) {
+            boolean saved;
+            try {
+                saved = resultControl.saveResults(results);
+            } catch (DatabaseException e) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body("{\"error\":\"データベースに保存できません\"}");
+            }
+            if (!saved) {
                 return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("{\"error\":\"戦績を保存できません\"}");
             }
             return ResponseEntity.ok().body("{\"saved\":true}");

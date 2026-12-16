@@ -15,6 +15,9 @@ import jp.ac.shibaura_it.clientmanagement.control.AccountControl;
 import jp.ac.shibaura_it.clientmanagement.control.DisconnectControl;
 import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
 import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.Database;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.DatabaseException;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.MemoryDatabase;
 import jp.ac.shibaura_it.clientmanagement.databaseserver.ResultData;
 import jp.ac.shibaura_it.clientmanagement.databaseserver.UserData;
 import org.slf4j.Logger;
@@ -161,8 +164,9 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /** セッションID → WebSocket のセッション（接続中のものだけ） */
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
-    private final Map<String, UserData> accounts = new ConcurrentHashMap<>();
-    private final Map<String, List<ResultData>> matchResults = new ConcurrentHashMap<>();
+
+    /** アカウント・戦績の保存先（設計図の connection の代わり。MySQL かメモリ） */
+    private final Database database;
 
     private AccountControl accountControl;
     private RoomControl roomControl;
@@ -189,11 +193,23 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * @throws IllegalArgumentException login_user_list が null のとき
      */
     public ClientManagementCommunication(String app_server_url, LoginUserList login_user_list) {
+        this(app_server_url, login_user_list, new MemoryDatabase());
+    }
+
+    /**
+     * @param database アカウント・戦績の保存先（MySqlDatabase か MemoryDatabase）
+     * @throws IllegalArgumentException login_user_list・database が null のとき
+     */
+    public ClientManagementCommunication(String app_server_url, LoginUserList login_user_list, Database database) {
         if (login_user_list == null) {
             throw new IllegalArgumentException("login_user_list は null にできません");
         }
+        if (database == null) {
+            throw new IllegalArgumentException("database は null にできません");
+        }
         this.app_server_url = app_server_url;
         this.login_user_list = login_user_list;
+        this.database = database;
         this.http_client = HttpClient.newBuilder()
                 // 既定の HTTP/2 だと App 側のサーバによっては相性が出るので 1.1 に固定する
                 .version(HttpClient.Version.HTTP_1_1)
@@ -400,7 +416,16 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         if (loginUser == null || resultControl == null) {
             return;
         }
-        List<ResultData> results = resultControl.getResults(loginUser.getUserName());
+        List<ResultData> results;
+        try {
+            results = resultControl.getResults(loginUser.getUserName());
+        } catch (DatabaseException e) {
+            // UC008 Ex-1：戦績の取得に失敗
+            LOG.warn("戦績を取得できませんでした（{}）：{}", loginUser.getUserName(), e.toString());
+            sendMessage(loginUser, createMessage(GET_RESULTS_RESULT,
+                    Map.of("error", "戦績を読み込めませんでした")));
+            return;
+        }
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ResultData result : results) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -583,34 +608,32 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         return sessions.size();
     }
 
-    // ---- database（サーバ内の永続化ストア。再起動時の永続化が必要な場合は実DBへ置換する） ----
+    // ---- database（保存先は Database。cm.storage で MySQL かメモリかを選ぶ） ----
+    // DB に接続できないなどのときは DatabaseException になる
 
-    public synchronized UserData findAccount(String userName) {
-        return userName == null ? null : accounts.get(userName);
+    /** @return そのユーザ名のアカウント。なければ null */
+    public UserData findAccount(String userName) {
+        return database.findAccount(userName);
     }
 
-    public synchronized boolean saveAccount(String userName, String password) {
-        if (userName == null || password == null || accounts.containsKey(userName)) {
-            return false;
-        }
-        accounts.put(userName, UserData.createHashed(userName, password));
-        return true;
+    /** @return 保存できたら true。同じユーザ名がすでにあれば false */
+    public boolean saveAccount(String userName, String password) {
+        return database.saveAccount(userName, password);
     }
 
-    public synchronized List<ResultData> findMatchResults(String userName) {
-        if (userName == null) {
-            return List.of();
-        }
-        List<ResultData> results = matchResults.get(userName);
-        return results == null ? List.of() : List.copyOf(results);
+    /** @return そのユーザの戦績。なければ空のリスト */
+    public List<ResultData> findMatchResults(String userName) {
+        return database.findMatchResults(userName);
     }
 
-    public synchronized boolean saveMatchResult(ResultData result) {
-        if (result == null || result.getUserName() == null) {
-            return false;
-        }
-        matchResults.computeIfAbsent(result.getUserName(), key -> new ArrayList<>()).add(result);
-        return true;
+    /**
+     * 1回のゲームの戦績（参加者全員分）をまとめて保存する。
+     * MySQL では1回のゲームを games の1行にまとめるので、1件ずつではなくまとめて渡す。
+     *
+     * @return 保存できたら true
+     */
+    public boolean saveMatchResults(List<ResultData> results) {
+        return database.saveMatchResults(results);
     }
 
     // ------------------------------------------------------------------
