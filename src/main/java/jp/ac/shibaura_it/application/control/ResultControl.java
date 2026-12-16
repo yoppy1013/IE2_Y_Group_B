@@ -43,7 +43,7 @@ public class ResultControl {
         result = new GameResult(game.getRoomCode(), game.getGameCount());
         for (Player p : sorted) {
             if (p.getRank() != null) {
-                result.addResult(p, p.getRank());
+                result.addResult(p, p.getRank(),p.getRole());
             }
         }
         result.setFinishedAt(new Date());
