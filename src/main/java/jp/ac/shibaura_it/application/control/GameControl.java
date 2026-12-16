@@ -90,8 +90,8 @@ public final class GameControl {
     private final ResultControl result_control;
     private final LobbyApiClient lobby_api_client;
 
-    /** クライアント管理サーバから知らされた session_id（ユーザ名 → session_id。null なら照合しない） */
-    private final Map<String, String> expected_session_ids = new HashMap<>();
+    /** クライアント管理サーバから知らされたゲーム接続トークン（ユーザ名 → token） */
+    private final Map<String, String> expected_game_tokens = new HashMap<>();
     /** 接続済みのクライアント（ユーザ名 → 通信） */
     private final Map<String, AppCommunication> connections = new LinkedHashMap<>();
 
@@ -106,12 +106,12 @@ public final class GameControl {
      * @param room_code       合言葉
      * @param host_name       ホストのユーザ名
      * @param member_names    参加者4人のユーザ名
-     * @param session_ids     ユーザ名 → session_id（照合しないなら空でよい）
+     * @param game_tokens     ユーザ名 → ゲーム接続トークン
      * @param lobby_api_client クライアント管理サーバへの通信（null なら送らない）
      * @param random         乱数（テストではシードを固定する）
      * @param time_limit      持ち時間（秒）。0 以下ならタイマーなし
      */
-    public GameControl(String room_code, String host_name, List<String> member_names, Map<String, String> session_ids,
+    public GameControl(String room_code, String host_name, List<String> member_names, Map<String, String> game_tokens,
                        LobbyApiClient lobby_api_client, Random random, int time_limit) {
         List<Player> players = new ArrayList<>();
         Player host = null;
@@ -130,8 +130,8 @@ public final class GameControl {
         this.time_control = new TimeControl(time_limit);
         this.result_control = new ResultControl(game, lobby_api_client);
         this.lobby_api_client = lobby_api_client;
-        if (session_ids != null) {
-            expected_session_ids.putAll(session_ids);
+        if (game_tokens != null) {
+            expected_game_tokens.putAll(game_tokens);
         }
         time_control.setTimeoutHandler(this::onTimeout);
     }
@@ -143,7 +143,7 @@ public final class GameControl {
      *
      * @return 参加できなければその理由。参加できたら null
      */
-    public synchronized String join(String user_name, String session_id, AppCommunication communication) {
+    public synchronized String join(String user_name, String game_token, AppCommunication communication) {
         if (game.getState() == GameState.FINISHED) {
             return "このゲームはすでに終了しています";
         }
@@ -151,8 +151,8 @@ public final class GameControl {
         if (player == null) {
             return "このゲームの参加者ではありません";
         }
-        String expected = expected_session_ids.get(user_name);
-        if (expected != null && !expected.equals(session_id)) {
+        String expected = expected_game_tokens.get(user_name);
+        if (expected == null || !expected.equals(game_token)) {
             return "認証に失敗しました";
         }
         if (connections.containsKey(user_name)) {
@@ -173,6 +173,23 @@ public final class GameControl {
             sendStateAll();
         }
         return null;
+    }
+
+    /**
+     * クライアント管理サーバから開始要求の取り消しを受け付ける。
+     * ホスト本人のゲーム接続トークンを持つ要求だけが、このゲームを破棄できる。
+     */
+    public synchronized boolean cancelStart(String user_name, String game_token) {
+        String expected = expected_game_tokens.get(user_name);
+        if (game.getHost() == null || !game.getHost().getUserName().equals(user_name)
+                || expected == null || !expected.equals(game_token)
+                || game.getGameCount() != 0 || !connections.isEmpty()
+                || !GameRegistry.remove(game.getRoomCode(), this)) {
+            return false;
+        }
+        time_control.shutdown();
+        closeAll();
+        return true;
     }
 
     // ==================== ゲームの開始・続行・終了 ====================

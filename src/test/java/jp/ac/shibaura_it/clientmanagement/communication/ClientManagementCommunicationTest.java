@@ -349,14 +349,14 @@ class ClientManagementCommunicationTest {
     // ------------------------------------------------------------------
 
     @Test
-    @DisplayName("maskForLog_パスワードだけ伏せて合言葉は残す")
+    @DisplayName("maskForLog_パスワードとゲーム接続トークンを伏せて合言葉は残す")
     void maskForLogMasksPasswordButKeepsRoomPassword() {
         String in = "{\"type\":\"LOGIN\",\"data\":{\"userName\":\"alice\",\"password\":\"p\\\"w\","
-                + "\"userPassword\" : \"x\",\"roomPassword\":\"1234\"}}";
+                + "\"userPassword\" : \"x\",\"roomPassword\":\"1234\",\"gameToken\":\"secret-token\"}}";
         String out = ClientManagementCommunication.maskForLog(in);
         // 解析してから JSON に戻すので、キーと値のあいだの空白は詰まる
         assertEquals("{\"type\":\"LOGIN\",\"data\":{\"userName\":\"alice\",\"password\":\"***\","
-                + "\"userPassword\":\"***\",\"roomPassword\":\"1234\"}}", out);
+                + "\"userPassword\":\"***\",\"roomPassword\":\"1234\",\"gameToken\":\"***\"}}", out);
         assertNull(ClientManagementCommunication.maskForLog(null));
     }
 
@@ -454,7 +454,8 @@ class ClientManagementCommunicationTest {
         logger.addAppender(appender);
         try {
             // 受信：Unicode エスケープしたキー、閉じ引用符が欠けた入力（形式の検証より前にログに出る）
-            comm.receiveMessage("s1", "{\"type\":\"LOGIN\",\"data\":{\"\\u0070assword\":\"secret\"}}");
+            comm.receiveMessage("s1", "{\"type\":\"LOGIN\",\"data\":{\"\\u0070assword\":\"secret\","
+                    + "\"gameToken\":\"secret-token\"}}");
             comm.receiveMessage("s1", "{\"type\":\"LOGIN\",\"data\":{\"password\":\"secret");
 
             // 送信：成功したとき
@@ -462,16 +463,19 @@ class ClientManagementCommunicationTest {
             when(raw.getId()).thenReturn("s2");
             when(raw.isOpen()).thenReturn(true);
             comm.afterConnectionEstablished(raw);
-            assertTrue(comm.sendMessage(new LoginUser("alice", "s2"), "{\"type\":\"X\",\"data\":{\"PASSWORD\":123}}"));
+            assertTrue(comm.sendMessage(new LoginUser("alice", "s2"),
+                    "{\"type\":\"X\",\"data\":{\"PASSWORD\":123,\"gameToken\":\"secret-token\"}}"));
             // 送信：送れなかったとき（送信先がない）
             assertFalse(comm.sendMessage(new LoginUser("bob", "none"), "{\"type\":\"X\",\"data\":{\"password\":\"secret\"}}"));
 
             // App への要求：送る本文と、返ってきた本文（成功・失敗）
-            fake_app.createContext("/app/ok", ex -> reply(ex, 201, "{\"userPassword\":\"secret\"}"));
+            fake_app.createContext("/app/ok", ex -> reply(ex, 201,
+                    "{\"userPassword\":\"secret\",\"gameToken\":\"secret-token\"}"));
             fake_app.createContext("/app/ng", ex -> reply(ex, 409, "{\"password\":\"secret\"}"));
-            comm.sendRequest("/ok", "{\"password\":\"secret\"}");
+            comm.sendRequest("/ok", "{\"password\":\"secret\",\"gameToken\":\"secret-token\"}");
             IOException e = assertThrows(IOException.class, () -> comm.sendRequest("/ng", Map.of("password", "secret")));
             assertFalse(e.getMessage().contains("secret"), e.getMessage());
+            assertFalse(appender.list.stream().anyMatch(event -> event.getFormattedMessage().contains("secret-token")));
         } finally {
             logger.detachAppender(appender);
             logger.setLevel(old_level);
