@@ -118,13 +118,13 @@ class ScreenControl {
         this.noticeArea.textContent = "";
 
         // 読み込みに失敗したときに、前の画面のBoundaryへメッセージが届かないようにする
-        this.setCurrentScreen(name, null);
+        this.setCurrentScreen(null, null);
 
         const screen = this.screens.get(name);
 
         if (screen === undefined) {
             this.mainFrame.textContent = `「${name}」画面はまだ登録されていません（main.js）。`;
-            return;
+            throw new Error(`「${name}」画面は登録されていません。`);
         }
 
         try {

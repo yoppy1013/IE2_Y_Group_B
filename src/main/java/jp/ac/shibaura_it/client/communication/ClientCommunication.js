@@ -71,14 +71,18 @@ class ClientCommunication {
      */
     connectApp(data) {
         const socket = new WebSocket(data.wsUrl);
+        const userName = this.userName;
         this.appWebSocket = socket;
         this.isJoined = false;
 
         socket.addEventListener("open", () => {
+            if (socket !== this.appWebSocket) {
+                return;
+            }
                 socket.send(JSON.stringify({
                         type: "JOIN",
                 roomCode: data.roomPassword,
-                userName: this.userName,
+                userName: userName,
                 gameToken: data.gameToken
             }));
         });
