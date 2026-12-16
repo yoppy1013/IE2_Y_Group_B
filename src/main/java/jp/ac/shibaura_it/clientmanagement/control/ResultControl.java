@@ -36,7 +36,7 @@ public class ResultControl {
      * @return 保存できたら true
      */
     public boolean saveResults(List<ResultData> results) {
-        if (results == null || results.isEmpty() || results.contains(null)) {
+        if (results == null || results.isEmpty() || results.stream().anyMatch(java.util.Objects::isNull)) {
             return false;
         }
         return dbCommunication.saveMatchResults(results);
