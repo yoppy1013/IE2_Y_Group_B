@@ -122,6 +122,26 @@ public class GameApiController {
         return ResponseEntity.ok().contentType(JSON_UTF8).body(res.toString());
     }
 
+    @PostMapping("/{roomCode}/cancel")
+    public ResponseEntity<?> cancelGame(@PathVariable("roomCode") String room_code,
+                                        @RequestBody String body) {
+        GameControl game_control = GameRegistry.find(room_code).orElse(null);
+        if (game_control == null) {
+            return ResponseEntity.noContent().build();
+        }
+        try {
+            JsonObject request = JsonParser.parseString(body).getAsJsonObject();
+            String user_name = request.get("userName").getAsString();
+            String game_token = request.get("gameToken").getAsString();
+            if (!game_control.cancelStart(user_name, game_token)) {
+                return error(HttpStatus.FORBIDDEN, "ゲームの取り消しが許可されていません");
+            }
+            return ResponseEntity.noContent().build();
+        } catch (RuntimeException e) {
+            return error(HttpStatus.BAD_REQUEST, "取り消し要求の形式が正しくありません");
+        }
+    }
+
     private String buildWsUrl(HttpServletRequest request) {
         if (ws_base_url != null && !ws_base_url.isBlank()) {
             String base = ws_base_url.endsWith("/") ? ws_base_url.substring(0, ws_base_url.length() - 1) : ws_base_url;

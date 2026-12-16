@@ -28,9 +28,11 @@ class RecordingCommunication extends ClientManagementCommunication {
 
     final List<Sent> sent = new ArrayList<>();
     final List<String> requestBodies = new ArrayList<>();
+    final List<String> requestEndpoints = new ArrayList<>();
 
     /** App の応答。null なら要求を失敗させる */
     String appResponse = "{\"roomCode\":\"000000\",\"wsUrl\":\"ws://app:8081/app/game\"}";
+    Runnable requestAction;
 
     RecordingCommunication() {
         super(null, new LoginUserList());
@@ -44,7 +46,13 @@ class RecordingCommunication extends ClientManagementCommunication {
 
     @Override
     public String sendRequest(String endpoint, Object body) throws IOException {
+        requestEndpoints.add(endpoint);
         requestBodies.add(new com.google.gson.Gson().toJson(body));
+        Runnable action = requestAction;
+        requestAction = null;
+        if (action != null) {
+            action.run();
+        }
         if (appResponse == null) {
             throw new IOException("App に接続できません（テスト）");
         }

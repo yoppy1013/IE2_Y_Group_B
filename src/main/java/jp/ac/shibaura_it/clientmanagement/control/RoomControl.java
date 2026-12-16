@@ -242,27 +242,35 @@ public class RoomControl {
             }
             return START_FAILED;
         }
+        boolean startCancelled = false;
         synchronized (room) {
             if (roomList.findByPassword(room.getPassword()) != room
                     || room.getState() != RoomState.IN_GAME
                     || !sameMembers(room.getMembers(), members)) {
                 if (roomList.findByPassword(room.getPassword()) == room) {
                     returnToWaiting(room);
-                    sendRoomUpdated(room);
+                    List<LoginUser> currentMembers = room.getMembers();
+                    if (!sameMembers(currentMembers, members)) {
+                        sendRoomUpdated(room);
+                    }
+                    String message = clientCommunication.createMessage(GAME_START_FAILED,
+                            Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
+                    sendToAll(currentMembers, message);
                 }
-                cancelAppGame(room);
-                String message = clientCommunication.createMessage(GAME_START_FAILED,
-                        Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
-                sendToAll(room.getMembers(), message);
-                return START_FAILED;
+                startCancelled = true;
+            } else {
+                for (LoginUser member : members) {
+                    Map<String, Object> data = new LinkedHashMap<>();
+                    data.put(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword());
+                    data.put(KEY_WS_URL, wsUrl);
+                    data.put(KEY_GAME_TOKEN, gameTokens.get(member.getUserName()));
+                    clientCommunication.sendMessage(member, clientCommunication.createMessage(GAME_STARTED, data));
+                }
             }
         }
-        for (LoginUser member : members) {
-            Map<String, Object> data = new LinkedHashMap<>();
-            data.put(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword());
-            data.put(KEY_WS_URL, wsUrl);
-            data.put(KEY_GAME_TOKEN, gameTokens.get(member.getUserName()));
-            clientCommunication.sendMessage(member, clientCommunication.createMessage(GAME_STARTED, data));
+        if (startCancelled) {
+            cancelAppGame(room, gameTokens.get(room.getHost().getUserName()));
+            return START_FAILED;
         }
         return SUCCESS;
     }
@@ -286,13 +294,13 @@ public class RoomControl {
         return true;
     }
 
-    private void cancelAppGame(Room room) {
+    private void cancelAppGame(Room room, String hostGameToken) {
         try {
             clientCommunication.sendRequest(
-                    "/api/rooms/" + room.getPassword() + "/finish",
-                    Map.of("reason", "DISCONNECT"));
+                    "/api/games/" + room.getPassword() + "/cancel",
+                    Map.of("userName", room.getHost().getUserName(), KEY_GAME_TOKEN, hostGameToken));
         } catch (IOException e) {
-            LOG.warn("App のゲーム終了を通知できませんでした（{}）：{}", room.getPassword(), e.toString());
+            LOG.warn("App のゲーム作成を取り消せませんでした（{}）：{}", room.getPassword(), e.toString());
         }
     }
 

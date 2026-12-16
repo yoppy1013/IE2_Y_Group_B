@@ -269,6 +269,43 @@ class RoomControlTest {
     }
 
     @Test
+    @DisplayName("startGame_App応答中にメンバーが退出したら開始を取り消し現メンバーだけに失敗を通知")
+    void startGame_memberLeavesWhileRequestIsInFlight() {
+        Room room = fullRoom();
+        comm.requestAction = () -> roomControl.leaveRoom(hanako);
+        comm.sent.clear();
+
+        assertEquals(RoomControl.START_FAILED, roomControl.startGame(taro));
+
+        assertEquals(RoomState.WAITING, room.getState());
+        assertEquals(List.of("/api/games", "/api/games/" + room.getPassword() + "/cancel"),
+                comm.requestEndpoints);
+        assertTrue(comm.sentOfType(RoomControl.GAME_STARTED).isEmpty());
+        assertEquals(List.of("taro", "jiro", "saburo"),
+                comm.sentOfType(RoomControl.GAME_START_FAILED).stream()
+                        .map(RecordingCommunication.Sent::to).toList());
+    }
+
+    @Test
+    @DisplayName("startGame_App応答中にホストが退出して解散したら開始失敗通知を送らない")
+    void startGame_roomDissolvedWhileRequestIsInFlight() {
+        Room room = fullRoom();
+        comm.requestAction = () -> roomControl.leaveRoom(taro);
+        comm.sent.clear();
+
+        assertEquals(RoomControl.START_FAILED, roomControl.startGame(taro));
+
+        assertNull(roomList.findByPassword(room.getPassword()));
+        assertTrue(comm.sentOfType(RoomControl.GAME_STARTED).isEmpty());
+        assertTrue(comm.sentOfType(RoomControl.GAME_START_FAILED).isEmpty());
+        assertEquals(List.of("hanako", "jiro", "saburo"),
+                comm.sentOfType(ClientManagementCommunication.ROOM_DISSOLVED).stream()
+                        .map(RecordingCommunication.Sent::to).toList());
+        assertEquals(List.of("/api/games", "/api/games/" + room.getPassword() + "/cancel"),
+                comm.requestEndpoints);
+    }
+
+    @Test
     @DisplayName("startGame_4人に満たなければ NOT_ENOUGH_MEMBERS で、App に要求しない")
     void startGame_notEnough() {
         Room room = roomControl.createRoom(taro);

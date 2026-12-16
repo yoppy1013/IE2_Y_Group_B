@@ -175,6 +175,22 @@ public final class GameControl {
         return null;
     }
 
+    /**
+     * クライアント管理サーバから開始要求の取り消しを受け付ける。
+     * ホスト本人のゲーム接続トークンを持つ要求だけが、このゲームを破棄できる。
+     */
+    public synchronized boolean cancelStart(String user_name, String game_token) {
+        String expected = expected_game_tokens.get(user_name);
+        if (game.getHost() == null || !game.getHost().getUserName().equals(user_name)
+                || expected == null || !expected.equals(game_token)
+                || !GameRegistry.remove(game.getRoomCode(), this)) {
+            return false;
+        }
+        time_control.shutdown();
+        closeAll();
+        return true;
+    }
+
     // ==================== ゲームの開始・続行・終了 ====================
 
     /** 1戦目を始める（UC104）：手番と役職を決めて配り、最初のフェーズを始める */
