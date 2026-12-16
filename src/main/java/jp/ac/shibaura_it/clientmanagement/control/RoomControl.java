@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,12 +63,14 @@ public class RoomControl {
     public static final String KEY_HOST = "host";
     public static final String KEY_MEMBERS = "members";
     public static final String KEY_WS_URL = "wsUrl";
+    public static final String KEY_GAME_TOKEN = "gameToken";
 
     /** App のゲーム作成の受け口（GameApiController） */
     static final String GAME_API_ENDPOINT = "/api/games";
 
     /** 合言葉の桁数（App の例 "123456" に合わせて6桁の数字） */
     static final int ROOM_PASSWORD_DIGITS = 6;
+    private static final SecureRandom GAME_TOKEN_RANDOM = new SecureRandom();
 
     private RoomList roomList;
     private ClientManagementCommunication clientCommunication;
@@ -216,7 +219,11 @@ public class RoomControl {
             members = room.getMembers();
         }
 
-        String wsUrl = requestGame(room, members);
+        Map<String, String> gameTokens = new LinkedHashMap<>();
+        for (LoginUser member : members) {
+            gameTokens.put(member.getUserName(), issueGameToken());
+        }
+        String wsUrl = requestGame(room, members, gameTokens);
         if (wsUrl == null) {
             boolean notifyOriginalMembers = false;
             synchronized (room) {
@@ -250,10 +257,13 @@ public class RoomControl {
                 return START_FAILED;
             }
         }
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword());
-        data.put(KEY_WS_URL, wsUrl);
-        sendToAll(members, clientCommunication.createMessage(GAME_STARTED, data));
+        for (LoginUser member : members) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword());
+            data.put(KEY_WS_URL, wsUrl);
+            data.put(KEY_GAME_TOKEN, gameTokens.get(member.getUserName()));
+            clientCommunication.sendMessage(member, clientCommunication.createMessage(GAME_STARTED, data));
+        }
         return SUCCESS;
     }
 
@@ -296,18 +306,18 @@ public class RoomControl {
 
     /**
      * App にゲームの作成を要求する（UC007 の sendRequest(endpoint, body)）。
-     * 本文の形は GameApiController に合わせる。sessionId は CM のものでクライアントは知らないので送らない。
+     * CM の WebSocket セッションIDは渡さず、ゲーム接続専用トークンを登録する。
      *
      * @return App が返した WebSocket の接続先。失敗したら null
      */
-    private String requestGame(Room room, List<LoginUser> members) {
+    private String requestGame(Room room, List<LoginUser> members, Map<String, String> gameTokens) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("roomCode", room.getPassword());
         body.put("host", room.getHost().getUserName());
         body.put("members", members.stream().map(member -> {
             Map<String, Object> memberData = new LinkedHashMap<>();
             memberData.put("userName", member.getUserName());
-            memberData.put("sessionId", member.getSessionId());
+            memberData.put(KEY_GAME_TOKEN, gameTokens.get(member.getUserName()));
             return memberData;
         }).toList());
         try {
@@ -325,6 +335,12 @@ public class RoomControl {
             LOG.warn("ゲームを開始できませんでした（{}）：{}", room.getPassword(), e.toString());
             return null;
         }
+    }
+
+    private String issueGameToken() {
+        byte[] token = new byte[32];
+        GAME_TOKEN_RANDOM.nextBytes(token);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(token);
     }
 
     /** ルームの今のメンバー全員に ROOM_UPDATED（合言葉・ホスト・メンバー）を送る */

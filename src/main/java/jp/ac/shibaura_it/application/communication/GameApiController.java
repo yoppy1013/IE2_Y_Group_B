@@ -30,8 +30,8 @@ import java.util.Random;
  *
  * POST http://(アドレス):8081/app/api/games
  *   本文: {"roomCode":"123456","host":"taro",
- *          "members":[{"userName":"taro","sessionId":"xxx"},{"userName":"hanako","sessionId":"yyy"}, ...4人]}
- *        （session_id は省略可。省略した場合は JOIN 時に照合しない。members は ["taro","hanako",...] でもよい）
+ *          "members":[{"userName":"taro","gameToken":"xxx"},{"userName":"hanako","gameToken":"yyy"}, ...4人]}
+ *        （各メンバーに固有の gameToken が必要。JOIN 時に照合する）
  *   応答: 201 {"roomCode":"123456","wsUrl":"ws://(アドレス):8081/app/game"}
  *         400 入力が正しくない ／ 409 同じ合言葉のゲームが実行中
  *   → クライアント管理サーバは wsUrl を4人に知らせ、各クライアントが接続して JOIN を送る
@@ -63,23 +63,24 @@ public class GameApiController {
         String room_code;
         String host;
         List<String> names = new ArrayList<>();
-        Map<String, String> session_ids = new HashMap<>();
+        Map<String, String> game_tokens = new HashMap<>();
         try {
             JsonObject json = JsonParser.parseString(body).getAsJsonObject();
             room_code = json.get("roomCode").getAsString();
             host = json.get("host").getAsString();
             JsonArray members = json.getAsJsonArray("members");
             for (JsonElement e : members) {
-                if (e.isJsonObject()) {
-                    JsonObject m = e.getAsJsonObject();
-                    String name = m.get("userName").getAsString();
-                    names.add(name);
-                    if (m.has("sessionId") && !m.get("sessionId").isJsonNull()) {
-                        session_ids.put(name, m.get("sessionId").getAsString());
-                    }
-                } else {
-                    names.add(e.getAsString());
+                if (!e.isJsonObject()) {
+                    return error(HttpStatus.BAD_REQUEST, "各参加者にゲーム接続トークンが必要です");
                 }
+                JsonObject m = e.getAsJsonObject();
+                String name = m.get("userName").getAsString();
+                String game_token = m.get("gameToken").getAsString();
+                if (!game_token.matches("[A-Za-z0-9_-]{43}")) {
+                    return error(HttpStatus.BAD_REQUEST, "各参加者にゲーム接続トークンが必要です");
+                }
+                names.add(name);
+                game_tokens.put(name, game_token);
             }
         } catch (RuntimeException e) {
             return error(HttpStatus.BAD_REQUEST, "リクエストの形式が正しくありません");
@@ -87,11 +88,14 @@ public class GameApiController {
         if (names.size() != 4 || new LinkedHashSet<>(names).size() != 4) {
             return error(HttpStatus.BAD_REQUEST, "参加者は重複のない4人を指定してください");
         }
+        if (game_tokens.size() != 4 || new LinkedHashSet<>(game_tokens.values()).size() != 4) {
+            return error(HttpStatus.BAD_REQUEST, "各参加者に異なるゲーム接続トークンが必要です");
+        }
         if (!names.contains(host)) {
             return error(HttpStatus.BAD_REQUEST, "ホストが参加者に含まれていません");
         }
 
-        GameControl game_control = new GameControl(room_code, host, names, session_ids,
+        GameControl game_control = new GameControl(room_code, host, names, game_tokens,
                 new LobbyApiClient(lobby_url), new Random(), time_limit);
         if (!GameRegistry.register(room_code, game_control)) {
             game_control.getTimeControl().shutdown();

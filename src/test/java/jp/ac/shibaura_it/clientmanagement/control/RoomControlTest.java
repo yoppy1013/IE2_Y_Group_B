@@ -1,6 +1,7 @@
 package jp.ac.shibaura_it.clientmanagement.control;
 
 import com.google.gson.JsonParser;
+import com.google.gson.JsonObject;
 import jp.ac.shibaura_it.clientmanagement.communication.ClientManagementCommunication;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.Room;
@@ -11,7 +12,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -216,18 +220,29 @@ class RoomControlTest {
         assertEquals(RoomControl.SUCCESS, roomControl.startGame(taro));
 
         assertEquals(RoomState.IN_GAME, room.getState());
-        assertEquals(JsonParser.parseString("{\"roomCode\":\"" + room.getPassword() + "\",\"host\":\"taro\","
-                        + "\"members\":["
-                        + "{\"userName\":\"taro\",\"sessionId\":\"s1\"},"
-                        + "{\"userName\":\"hanako\",\"sessionId\":\"s2\"},"
-                        + "{\"userName\":\"jiro\",\"sessionId\":\"s3\"},"
-                        + "{\"userName\":\"saburo\",\"sessionId\":\"s4\"}]}"
-                        ),
-                JsonParser.parseString(comm.requestBodies.get(0)));
+        JsonObject request = JsonParser.parseString(comm.requestBodies.get(0)).getAsJsonObject();
+        assertEquals(room.getPassword(), request.get("roomCode").getAsString());
+        assertEquals("taro", request.get("host").getAsString());
+        Map<String, String> tokensByName = new HashMap<>();
+        request.getAsJsonArray("members").forEach(member -> {
+            JsonObject memberData = member.getAsJsonObject();
+            String name = memberData.get("userName").getAsString();
+            String token = memberData.get(RoomControl.KEY_GAME_TOKEN).getAsString();
+            assertEquals(43, token.length());
+            assertFalse(memberData.has("sessionId"));
+            tokensByName.put(name, token);
+        });
+        assertEquals(Set.of("taro", "hanako", "jiro", "saburo"), tokensByName.keySet());
+        assertEquals(4L, tokensByName.values().stream().distinct().count());
         List<RecordingCommunication.Sent> started = comm.sentOfType(RoomControl.GAME_STARTED);
         assertEquals(List.of("taro", "hanako", "jiro", "saburo"),
                 started.stream().map(RecordingCommunication.Sent::to).toList());
         assertEquals("ws://app:8081/app/game", started.get(0).data().get(RoomControl.KEY_WS_URL).getAsString());
+        for (RecordingCommunication.Sent sent : started) {
+            String token = sent.data().get(RoomControl.KEY_GAME_TOKEN).getAsString();
+            assertEquals(tokensByName.get(sent.to()), token);
+            assertEquals(1, tokensByName.values().stream().filter(token::equals).count());
+        }
     }
 
     @Test

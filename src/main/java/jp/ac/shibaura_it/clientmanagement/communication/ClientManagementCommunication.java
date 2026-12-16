@@ -725,13 +725,14 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /**
      * ログに出すときに値を伏せるキーかどうか。伏せ字の規則はここ1か所で決める。
-     * 大文字小文字を問わず password で終わるキー（password、userPassword、PASSWORD など）を伏せる。
+     * 大文字小文字を問わず password で終わるキーとゲーム接続トークンを伏せる。
      * ただし合言葉のキー {@link #KEY_ROOM_PASSWORD}（roomPassword）は伏せない。
      * <p>
      * 仮。キー名が決まったら直す（班の判断事項 項目 9・11）。
      */
     static boolean isSecretKey(String key) {
-        return !KEY_ROOM_PASSWORD.equals(key) && key.toLowerCase(Locale.ROOT).endsWith("password");
+        return !KEY_ROOM_PASSWORD.equals(key)
+                && (key.toLowerCase(Locale.ROOT).endsWith("password") || "gametoken".equalsIgnoreCase(key));
     }
 
     /**
