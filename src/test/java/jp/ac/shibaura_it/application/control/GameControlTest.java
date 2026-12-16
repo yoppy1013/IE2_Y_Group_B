@@ -42,7 +42,7 @@ class GameControlTest {
     @BeforeEach
     void setUp() {
         GameRegistry.clear();
-        gc = new GameControl("123456", "taro", NAMES, Map.of("taro", "sid-taro"), null, new Random(42), 0);
+        gc = new GameControl("123456", "taro", NAMES, gameTokens(), null, new Random(42), 0);
         GameRegistry.register("123456", gc);
     }
 
@@ -55,13 +55,25 @@ class GameControlTest {
     private void joinAll() {
         for (String name : NAMES) {
             AppCommunication c = new AppCommunication();
-            assertNull(gc.join(name, "sid-" + name, c));
+            assertNull(gc.join(name, token(name), c));
             comms.put(name, c);
         }
     }
 
     private Player p(String name) {
         return gc.findPlayer(name);
+    }
+
+    private static String token(String name) {
+        return "game-token-" + name;
+    }
+
+    private static Map<String, String> gameTokens() {
+        return Map.of(
+                "taro", token("taro"),
+                "hanako", token("hanako"),
+                "jiro", token("jiro"),
+                "saburo", token("saburo"));
     }
 
     private static List<String> types(AppCommunication c) {
@@ -121,12 +133,12 @@ class GameControlTest {
     @Test
     void 四人そろうと開始し_手札は53枚配られる() {
         AppCommunication c = new AppCommunication();
-        assertNull(gc.join("taro", "sid-taro", c));
+        assertNull(gc.join("taro", token("taro"), c));
         assertEquals(0, gc.getGame().getGameCount());
         comms.put("taro", c);
         for (String name : NAMES.subList(1, 4)) {
             AppCommunication x = new AppCommunication();
-            assertNull(gc.join(name, null, x));
+            assertNull(gc.join(name, token(name), x));
             comms.put(name, x);
         }
         Game game = gc.getGame();
@@ -151,8 +163,22 @@ class GameControlTest {
     void 参加者以外_認証失敗_二重接続は拒否() {
         assertNotNull(gc.join("unknown", null, new AppCommunication()));
         assertNotNull(gc.join("taro", "wrong", new AppCommunication()));
-        assertNull(gc.join("taro", "sid-taro", new AppCommunication()));
-        assertNotNull(gc.join("taro", "sid-taro", new AppCommunication()));
+        assertNotNull(gc.join("hanako", null, new AppCommunication()));
+        assertNull(gc.join("taro", token("taro"), new AppCommunication()));
+        assertNotNull(gc.join("taro", token("taro"), new AppCommunication()));
+    }
+
+    @Test
+    void JOINメッセージはゲーム接続トークンを照合し_sessionIdは受け付けない() {
+        AppCommunication authenticated = new AppCommunication();
+        authenticated.receiveMessage("{\"type\":\"JOIN\",\"roomCode\":\"123456\","
+                + "\"userName\":\"taro\",\"gameToken\":\"" + token("taro") + "\"}");
+        assertTrue(types(authenticated).contains("JOINED"));
+
+        AppCommunication unauthenticated = new AppCommunication();
+        unauthenticated.receiveMessage("{\"type\":\"JOIN\",\"roomCode\":\"123456\","
+                + "\"userName\":\"hanako\",\"sessionId\":\"" + token("hanako") + "\"}");
+        assertTrue(types(unauthenticated).contains("ERROR"));
     }
 
     @Test

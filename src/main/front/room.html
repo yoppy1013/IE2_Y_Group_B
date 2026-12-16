@@ -1,0 +1,49 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ルーム待機画面</title>
+</head>
+<body>
+
+<main>
+    <h1>ルーム待機画面</h1>
+
+    <!-- ルームの合言葉 -->
+    <section>
+        <h2>ルーム情報</h2>
+        <p>合言葉：
+            <span id="room-password">------</span>
+        </p>
+    </section>
+
+    <!-- 参加メンバー -->
+    <section>
+        <h2>参加メンバー</h2>
+        <ul id="member-list">
+            <!-- JavaScriptからメンバーを追加 -->
+        </ul>
+    </section>
+
+    <!-- 操作ボタン -->
+    <section>
+        <button id="start-button" type="button">
+            ゲーム開始
+        </button>
+
+        <button id="leave-button" type="button">
+            ルーム退出
+        </button>
+    </section>
+
+    <!-- エラーなどのメッセージ -->
+    <p id="status-message" role="status"></p>
+</main>
+
+<script src="/js/RoomScreen.js"></script>
+<script src="/js/RoomBoundary.js"></script>
+
+</body>
+</html>

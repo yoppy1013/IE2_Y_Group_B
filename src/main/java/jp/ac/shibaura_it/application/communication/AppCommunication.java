@@ -29,7 +29,7 @@ import java.util.List;
  * 1つの接続ごとに1つのインスタンスが作られる（クライアント1人 = 1インスタンス）。
  *
  * 受信するメッセージ（JSON、"type" で種類を見分ける）:
- *   {"type":"JOIN","roomCode":"123456","userName":"taro","sessionId":"..."}  … 最初に必ず送る
+ *   {"type":"JOIN","roomCode":"123456","userName":"taro","gameToken":"..."}  … 最初に必ず送る
  *   {"type":"PLAY","cards":["S3","H3"]}                 … カードを出す（UC101）
  *   {"type":"PASS"}                                     … パス（UC102）
  *   {"type":"SELECT","cards":["D5"]}                    … 7渡し・10捨て・カード交換で選んだカード（UC103）
@@ -116,7 +116,7 @@ public class AppCommunication {
         }
         String room_code = getString(json, "roomCode");
         String name = getString(json, "userName");
-        String session_id = getString(json, "sessionId");
+        String game_token = getString(json, "gameToken");
         GameControl gc = GameRegistry.find(room_code).orElse(null);
         if (gc == null || name == null) {
             // クライアント管理サーバから知らされていない接続は受け付けない
@@ -125,7 +125,7 @@ public class AppCommunication {
             return;
         }
         this.user_name = name;
-        String error = gc.join(name, session_id, this);
+        String error = gc.join(name, game_token, this);
         if (error != null) {
             this.user_name = null;
             sendError(error);

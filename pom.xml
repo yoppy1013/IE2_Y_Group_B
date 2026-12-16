@@ -44,6 +44,13 @@
             <version>2.11.0</version>
         </dependency>
 
+        <!-- クライアント管理サーバ：班のデータベース（MySQL）に接続するため（cm.storage=mysql のとき） -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
@@ -59,5 +66,15 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- クライアント管理サーバの jar を作る（mvn package -Pclientmanagement） -->
+        <profile>
+            <id>clientmanagement</id>
+            <properties>
+                <start-class>jp.ac.shibaura_it.clientmanagement.ClientManagementMain</start-class>
+            </properties>
+        </profile>
+    </profiles>
 
 </project>

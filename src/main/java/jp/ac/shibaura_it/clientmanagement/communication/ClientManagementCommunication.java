@@ -11,6 +11,12 @@ import com.google.gson.JsonSerializer;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.entity.Room;
+import jp.ac.shibaura_it.clientmanagement.control.AccountControl;
+import jp.ac.shibaura_it.clientmanagement.control.DisconnectControl;
+import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
+import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.ResultData;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.UserData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
@@ -33,6 +39,9 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.LinkedHashMap;
 
 /**
  * クライアント管理サーバ（CM）の通信を受け持つクラス（Spring の WebSocketHandler）。
@@ -109,6 +118,13 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     /** 仮：戦績確認（UC008。クライアント → CM） */
     public static final String GET_RESULTS = "GET_RESULTS";
 
+    public static final String SIGN_UP_SUCCESS = "SIGN_UP_SUCCESS";
+    public static final String SIGN_UP_FAILED = "SIGN_UP_FAILED";
+    public static final String LOGIN_SUCCESS = "LOGIN_SUCCESS";
+    public static final String LOGIN_FAILED = "LOGIN_FAILED";
+    public static final String LOGOUT_SUCCESS = "LOGOUT_SUCCESS";
+    public static final String GET_RESULTS_RESULT = "GET_RESULTS_RESULT";
+
     /** 仮：JOIN_ROOM の data の中の合言葉のキー名（班でまだ決まっていない） */
     public static final String KEY_ROOM_PASSWORD = "roomPassword";
 
@@ -145,6 +161,13 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /** セッションID → WebSocket のセッション（接続中のものだけ） */
     private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, UserData> accounts = new ConcurrentHashMap<>();
+    private final Map<String, List<ResultData>> matchResults = new ConcurrentHashMap<>();
+
+    private AccountControl accountControl;
+    private RoomControl roomControl;
+    private DisconnectControl disconnectControl;
+    private ResultControl resultControl;
 
     /**
      * Room・LoginUser は互いを参照しているため、そのまま JSON にすると無限に続く。
@@ -240,6 +263,8 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
         try {
             switch (type) {
+                case SIGN_UP -> onSignUp(session_id, data);
+                case LOGIN -> onLogin(session_id, data);
                 case CREATE_ROOM, JOIN_ROOM, LEAVE_ROOM -> {
                     if (login_user == null) {
                         LOG.warn("ログインしていないセッションからの {} を無視しました（{}）", type, session_id);
@@ -251,8 +276,9 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
                         default -> onLeaveRoom(login_user, data);
                     }
                 }
-                // 判断待ち：新規登録・ログイン・ログアウト・ゲーム開始・戦績確認の type 名が未決定。
-                // 決まったらここに case を足し、AccountControl などを呼ぶ（ログイン前でも受け付ける type に注意）。
+                case LOGOUT -> onLogout(login_user);
+                case START_GAME -> onStartGame(login_user);
+                case GET_RESULTS -> onGetResults(login_user);
                 default -> LOG.warn("対応していない type です：{}（{}）", type, session_id);
             }
         } catch (RuntimeException e) {
@@ -269,7 +295,21 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * </pre>
      */
     protected void onCreateRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("CREATE_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (roomControl == null) {
+            LOG.warn("RoomControl が未設定です");
+            return;
+        }
+        Room room = roomControl.createRoom(login_user);
+        if (room == null) {
+            sendMessage(login_user, createMessage(JOIN_FAILED,
+                    Map.of("result", "ALREADY_IN_ROOM")));
+            return;
+        }
+        Map<String, Object> response = Map.of(
+                KEY_ROOM_PASSWORD, room.getPassword(),
+                "host", room.getHost().getUserName(),
+                "members", room.getMemberNames());
+        sendMessage(login_user, createMessage(ROOM_UPDATED, response));
     }
 
     /**
@@ -282,7 +322,15 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * </pre>
      */
     protected void onJoinRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("JOIN_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (roomControl == null) {
+            LOG.warn("RoomControl が未設定です");
+            return;
+        }
+        String roomPassword = getJsonString(data, KEY_ROOM_PASSWORD);
+        String result = roomControl.joinRoom(login_user, roomPassword);
+        if (!"SUCCESS".equals(result)) {
+            sendMessage(login_user, createMessage(JOIN_FAILED, Map.of("result", result)));
+        }
     }
 
     /**
@@ -293,7 +341,78 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * </pre>
      */
     protected void onLeaveRoom(LoginUser login_user, JsonObject data) {
-        LOG.info("LEAVE_ROOM を受信（RoomControl の実装待ち）：{}", login_user.getUserName());
+        if (roomControl == null) {
+            LOG.warn("RoomControl が未設定です");
+            return;
+        }
+        roomControl.leaveRoom(login_user);
+    }
+
+    protected void onSignUp(String sessionId, JsonObject data) {
+        if (accountControl == null) {
+            return;
+        }
+        String userName = getJsonString(data, "userName");
+        String password = getJsonString(data, "password");
+        String result = accountControl.signUp(userName, password);
+        if ("success".equals(result)) {
+            sendMessageBySessionId(sessionId, createMessage(SIGN_UP_SUCCESS, Map.of("result", "success")));
+        } else {
+            sendMessageBySessionId(sessionId, createMessage(SIGN_UP_FAILED, Map.of("message", result)));
+        }
+    }
+
+    protected void onLogin(String sessionId, JsonObject data) {
+        if (accountControl == null) {
+            return;
+        }
+        String userName = getJsonString(data, "userName");
+        String password = getJsonString(data, "password");
+        String result = accountControl.login(userName, password, sessionId);
+        if ("success".equals(result)) {
+            sendMessageBySessionId(sessionId, createMessage(LOGIN_SUCCESS,
+                    Map.of("result", "success", "userName", userName)));
+        } else {
+            sendMessageBySessionId(sessionId, createMessage(LOGIN_FAILED,
+                    Map.of("message", result)));
+        }
+    }
+
+    protected void onLogout(LoginUser loginUser) {
+        if (loginUser == null) {
+            return;
+        }
+        if (accountControl != null) {
+            accountControl.logout(loginUser);
+        }
+        sendMessageBySessionId(loginUser.getSessionId(),
+                createMessage(LOGOUT_SUCCESS, Map.of("result", "success")));
+    }
+
+    protected void onStartGame(LoginUser loginUser) {
+        if (roomControl == null) {
+            return;
+        }
+        roomControl.startGame(loginUser);
+    }
+
+    protected void onGetResults(LoginUser loginUser) {
+        if (loginUser == null || resultControl == null) {
+            return;
+        }
+        List<ResultData> results = resultControl.getResults(loginUser.getUserName());
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (ResultData result : results) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("roomCode", result.getRoomCode());
+            row.put("gameCount", result.getGameCount());
+            row.put("finishedAt", result.getFinishedAt());
+            row.put("rank", result.getRank());
+            row.put("order", result.getOrder());
+            rows.add(row);
+        }
+        LoginUser recipient = loginUser;
+        sendMessage(recipient, createMessage(GET_RESULTS_RESULT, Map.of("results", rows)));
     }
 
     @Override
@@ -326,12 +445,51 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * </pre>
      */
     protected void onDisconnect(String session_id) {
-        LOG.info("切断を検知（DisconnectControl の実装待ち）：{}", session_id);
+        if (disconnectControl != null) {
+            disconnectControl.handleDisconnect(session_id);
+        }
     }
 
     // ------------------------------------------------------------------
     // 送信
     // ------------------------------------------------------------------
+
+    public void setAccountControl(AccountControl accountControl) {
+        this.accountControl = accountControl;
+    }
+
+    public void setRoomControl(RoomControl roomControl) {
+        this.roomControl = roomControl;
+    }
+
+    public void setDisconnectControl(DisconnectControl disconnectControl) {
+        this.disconnectControl = disconnectControl;
+    }
+
+    public void setResultControl(ResultControl resultControl) {
+        this.resultControl = resultControl;
+    }
+
+    private void sendMessageBySessionId(String sessionId, String message) {
+        WebSocketSession session = sessionId == null ? null : sessions.get(sessionId);
+        if (session == null || !session.isOpen()) {
+            return;
+        }
+        try {
+            session.sendMessage(new TextMessage(message));
+        } catch (IOException | IllegalStateException e) {
+            LOG.warn("送信失敗（{}）：{}", sessionId, e.toString());
+        }
+    }
+
+    private static String getJsonString(JsonObject data, String key) {
+        if (data == null || !data.has(key) || data.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement value = data.get(key);
+        return value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                ? value.getAsString() : null;
+    }
 
     /**
      * ユーザにメッセージを送信する（設計図の sendMessage(msg)。送信先を引数に足した）。
@@ -354,8 +512,18 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         if (login_user == null) {
             return false;
         }
-        String session_id = login_user.getSessionId();
-        WebSocketSession session = sessions.get(session_id);
+        return sendMessageToSession(login_user.getSessionId(), msg);
+    }
+
+    /**
+     * セッションIDを指定して送信する（ログイン前の接続にも送れる）。
+     * 戻り値などは {@link #sendMessage(LoginUser, String)} と同じ。
+     */
+    public boolean sendMessageToSession(String session_id, String msg) {
+        if (msg == null) {
+            throw new IllegalArgumentException("msg は null にできません");
+        }
+        WebSocketSession session = session_id == null ? null : sessions.get(session_id);
         if (session == null || !session.isOpen()) {
             LOG.warn("送信先がありません（{}）：{}", session_id, maskForLog(msg));
             return false;
@@ -413,6 +581,36 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     /** @return 接続中のセッションの数 */
     public int getConnectionCount() {
         return sessions.size();
+    }
+
+    // ---- database（サーバ内の永続化ストア。再起動時の永続化が必要な場合は実DBへ置換する） ----
+
+    public synchronized UserData findAccount(String userName) {
+        return userName == null ? null : accounts.get(userName);
+    }
+
+    public synchronized boolean saveAccount(String userName, String password) {
+        if (userName == null || password == null || accounts.containsKey(userName)) {
+            return false;
+        }
+        accounts.put(userName, UserData.createHashed(userName, password));
+        return true;
+    }
+
+    public synchronized List<ResultData> findMatchResults(String userName) {
+        if (userName == null) {
+            return List.of();
+        }
+        List<ResultData> results = matchResults.get(userName);
+        return results == null ? List.of() : List.copyOf(results);
+    }
+
+    public synchronized boolean saveMatchResult(ResultData result) {
+        if (result == null || result.getUserName() == null) {
+            return false;
+        }
+        matchResults.computeIfAbsent(result.getUserName(), key -> new ArrayList<>()).add(result);
+        return true;
     }
 
     // ------------------------------------------------------------------
@@ -537,13 +735,14 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /**
      * ログに出すときに値を伏せるキーかどうか。伏せ字の規則はここ1か所で決める。
-     * 大文字小文字を問わず password で終わるキー（password、userPassword、PASSWORD など）を伏せる。
+     * 大文字小文字を問わず password で終わるキーとゲーム接続トークンを伏せる。
      * ただし合言葉のキー {@link #KEY_ROOM_PASSWORD}（roomPassword）は伏せない。
      * <p>
      * 仮。キー名が決まったら直す（班の判断事項 項目 9・11）。
      */
     static boolean isSecretKey(String key) {
-        return !KEY_ROOM_PASSWORD.equals(key) && key.toLowerCase(Locale.ROOT).endsWith("password");
+        return !KEY_ROOM_PASSWORD.equals(key)
+                && (key.toLowerCase(Locale.ROOT).endsWith("password") || "gametoken".equalsIgnoreCase(key));
     }
 
     /**
