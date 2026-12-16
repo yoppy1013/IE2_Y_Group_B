@@ -156,9 +156,10 @@ public class ClientCommunication {
     private void connectApp(JsonObject data) {
         String ws_url = getString(data, "wsUrl");
         String room_code = getString(data, "roomPassword");
-        if (ws_url == null || room_code == null || user_name == null) {
-            LOG.error("App に接続するための情報が足りません（wsUrl={}, roomPassword={}, user_name={}）",
-                    ws_url, room_code, user_name);
+        String game_token = getString(data, "gameToken");
+        if (ws_url == null || room_code == null || game_token == null || user_name == null) {
+            LOG.error("App に接続するための情報が足りません（wsUrl={}, roomPassword={}, gameToken={}, user_name={}）",
+                    ws_url, room_code, game_token == null ? null : "[redacted]", user_name);
             showError(ROOM, "ゲームに接続できませんでした。");
             return;
         }
@@ -166,6 +167,7 @@ public class ClientCommunication {
         join.addProperty("type", "JOIN");
         join.addProperty("roomCode", room_code);
         join.addProperty("userName", user_name);
+        join.addProperty("gameToken", game_token);
 
         game_screen = ROOM;
         try {
