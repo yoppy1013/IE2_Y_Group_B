@@ -32,7 +32,7 @@ import java.util.Random;
  *   本文: {"roomCode":"123456","host":"taro",
  *          "members":[{"userName":"taro","sessionId":"xxx"},{"userName":"hanako","sessionId":"yyy"}, ...4人]}
  *        （session_id は省略可。省略した場合は JOIN 時に照合しない。members は ["taro","hanako",...] でもよい）
- *   応答: 201 {"roomCode":"123456","wsUrl":"ws://(アドレス):8081/app/game"}
+ *   応答: 201 {"roomCode":"123456","wsUrl":"ws://(アドレス):8083/app/game"}
  *         400 入力が正しくない ／ 409 同じ合言葉のゲームが実行中
  *   → クライアント管理サーバは wsUrl を4人に知らせ、各クライアントが接続して JOIN を送る
  *
