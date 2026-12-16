@@ -138,14 +138,8 @@ class EffectControlTest {
     }
 
     @Test
-    void 役職E_より強いカードを持つか() {
+    void 役職E_はもうない() {
         hanako.setRole("E");
-        effect.applyRoleAbility(hanako, null, cards("C5"));
-        String msg = effect.getLastAbilityResult().privates().get(hanako);
-        assertTrue(msg.contains("taro: あり"), msg);   // D2 を持つ
-        assertTrue(msg.contains("jiro: あり"), msg);   // S6 を持つ
-        assertTrue(msg.contains("saburo: あり"), msg); // JK を持つ
-        effect.applyRoleAbility(hanako, null, cards("C4"));
-        assertThrows(IllegalArgumentException.class, () -> effect.applyRoleAbility(hanako, null, cards("D2")));
+        assertThrows(IllegalArgumentException.class, () -> effect.applyRoleAbility(hanako, null, cards("C5")));
     }
 }

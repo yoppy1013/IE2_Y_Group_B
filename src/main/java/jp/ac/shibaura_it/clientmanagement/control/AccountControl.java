@@ -3,8 +3,13 @@ package jp.ac.shibaura_it.clientmanagement.control;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.communication.ClientManagementCommunication;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.DatabaseException;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.UserData;
 
 public class AccountControl {
+    /** DB に接続できないときにクライアントへ返すメッセージ */
+    static final String DB_ERROR_MESSAGE = "サーバでエラーが起きました。しばらくしてからやり直してください";
+
     private LoginUserList loginUserList;
     private ClientManagementCommunication dbCommunication;
 
@@ -24,11 +29,16 @@ public class AccountControl {
         if (validationError != null) {
             return validationError;
         }
-        if (dbCommunication.findAccount(userName) != null) {
-            return "このユーザーネームは既に使用されています";
-        }
-        if (!dbCommunication.saveAccount(userName, password)) {
-            return "アカウント登録に失敗しました";
+        try {
+            if (dbCommunication.findAccount(userName) != null) {
+                return "このユーザーネームは既に使用されています";
+            }
+            // 確かめたあとに同じユーザ名が先に登録された場合も false になる
+            if (!dbCommunication.saveAccount(userName, password)) {
+                return "このユーザーネームは既に使用されています";
+            }
+        } catch (DatabaseException e) {
+            return DB_ERROR_MESSAGE;
         }
         return "success";
     }
@@ -46,8 +56,12 @@ public class AccountControl {
         if (sessionId == null || sessionId.isBlank()) {
             return "セッションが無効です";
         }
-        jp.ac.shibaura_it.clientmanagement.databaseserver.UserData account =
-                dbCommunication.findAccount(userName);
+        UserData account;
+        try {
+            account = dbCommunication.findAccount(userName);
+        } catch (DatabaseException e) {
+            return DB_ERROR_MESSAGE;
+        }
         if (account == null || !account.matchesPassword(password)) {
             return "ユーザ名またはパスワードが違います";
         }

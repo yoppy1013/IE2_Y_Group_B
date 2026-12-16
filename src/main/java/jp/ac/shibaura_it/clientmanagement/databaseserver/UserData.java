@@ -51,6 +51,39 @@ public class UserData {
         return constantTimeEquals(userPassword, hashPassword(password, passwordSalt));
     }
 
+    /** DB の users.password_hash に入れる形式の先頭（"sha256$ソルト$ハッシュ"） */
+    private static final String STORED_PREFIX = "sha256$";
+
+    /**
+     * DB の users.password_hash に保存する文字列を返す（"sha256$ソルト(16進)$ハッシュ(16進)"）。
+     *
+     * @throws IllegalStateException ハッシュ化していないアカウントのとき
+     */
+    public String toStoredHash() {
+        if (passwordSalt == null) {
+            throw new IllegalStateException("ハッシュ化していないパスワードは保存できません");
+        }
+        return STORED_PREFIX + passwordSalt + "$" + userPassword;
+    }
+
+    /**
+     * DB の users.password_hash から作る。形式が正しくなければ、どのパスワードとも一致しないアカウントにする。
+     */
+    public static UserData fromStoredHash(String userId, String storedHash) {
+        if (storedHash != null && storedHash.startsWith(STORED_PREFIX)) {
+            String[] parts = storedHash.substring(STORED_PREFIX.length()).split("\\$", -1);
+            if (parts.length == 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
+                try {
+                    HexFormat.of().parseHex(parts[0]);
+                    return new UserData(userId, parts[1], parts[0], true);
+                } catch (IllegalArgumentException e) {
+                    // 16進でないソルトは正しくない形式として扱う
+                }
+            }
+        }
+        return new UserData(userId, null);
+    }
+
     public static UserData createHashed(String userId, String password) {
         byte[] bytes = new byte[16];
         new SecureRandom().nextBytes(bytes);

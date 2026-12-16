@@ -14,7 +14,7 @@ public class Player {
 
     private final String user_name;
     private final List<Card> hand = new ArrayList<>();
-    /** 役職（"A"〜"E"） */
+    /** 役職（"A"〜"D"） */
     private String role;
     /** 手番の順番（1始まり） */
     private int turn_order;

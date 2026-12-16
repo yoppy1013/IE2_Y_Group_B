@@ -5,14 +5,21 @@ import jp.ac.shibaura_it.clientmanagement.control.AccountControl;
 import jp.ac.shibaura_it.clientmanagement.control.DisconnectControl;
 import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
 import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.Database;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.DatabaseException;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.MemoryDatabase;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.MySqlDatabase;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.entity.RoomList;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -29,6 +36,8 @@ import java.util.Map;
 @SpringBootApplication
 @EnableWebSocket
 public class ClientManagementMain {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ClientManagementMain.class);
 
     /**
      * アプリケーションサーバ（8081）・クライアント（8082）と重ならない番号にする。
@@ -59,6 +68,41 @@ public class ClientManagementMain {
         return new RoomList();
     }
 
+    // ---- database ----
+
+    /**
+     * アカウント・戦績の保存先（application-clientmanagement.properties の cm.storage）。
+     * <ul>
+     *   <li>mysql：班の MySQL（VPN が必要）。起動時に接続を確かめ、つながらなければ起動をやめる</li>
+     *   <li>memory：サーバのメモリ（VPN なしで動かすとき。止めると消える）</li>
+     * </ul>
+     */
+    @Bean
+    public Database database(@Value("${cm.storage:memory}") String storage,
+                             @Value("${cm.db.url:}") String url,
+                             @Value("${cm.db.user:}") String user,
+                             @Value("${cm.db.password:}") String password) {
+        switch (storage.strip().toLowerCase(Locale.ROOT)) {
+            case "memory" -> {
+                LOG.warn("アカウント・戦績はメモリに保存します（サーバを止めると消えます）");
+                return new MemoryDatabase();
+            }
+            case "mysql" -> {
+                MySqlDatabase database = new MySqlDatabase(url, user, password);
+                try {
+                    database.checkConnection();
+                } catch (DatabaseException e) {
+                    throw new IllegalStateException(e.getMessage()
+                            + "\n  VPN に接続しているか、環境変数 CM_DB_PASSWORD を設定したかを確かめてください。"
+                            + "\n  DB を使わずに起動するときは --cm.storage=memory を付けてください。", e);
+                }
+                LOG.info("アカウント・戦績は MySQL に保存します：{}", url);
+                return database;
+            }
+            default -> throw new IllegalStateException("cm.storage は mysql か memory にしてください：" + storage);
+        }
+    }
+
     // ---- communication ----
 
     /**
@@ -66,8 +110,9 @@ public class ClientManagementMain {
      */
     @Bean
     public ClientManagementCommunication clientManagementCommunication(
-            @Value("${app.url:http://localhost:8081/app}") String appServerUrl, LoginUserList loginUserList) {
-        return new ClientManagementCommunication(appServerUrl, loginUserList);
+            @Value("${app.url:http://localhost:8081/app}") String appServerUrl, LoginUserList loginUserList,
+            Database database) {
+        return new ClientManagementCommunication(appServerUrl, loginUserList, database);
     }
 
     // ---- control ----
