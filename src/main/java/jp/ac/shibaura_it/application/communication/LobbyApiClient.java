@@ -14,7 +14,7 @@ import java.time.Duration;
  * アプリケーションサーバ → クライアント管理サーバへの REST 通信（クラス図にない補助クラス）。
  *
  * 送り先：通常は application-app.properties の lobby.url（GameApiController が渡す）。
- * 引数なしのコンストラクタでは、起動オプション -Dlobby.url → 環境変数 LOBBY_URL → http://localhost:8080 の順に決める。
+ * 引数なしのコンストラクタでは、起動オプション -Dlobby.url → 環境変数 LOBBY_URL → http://localhost:8083 の順に決める。
  *
  * 使う API（クライアント管理サーバ側で用意してもらう必要がある。仮の仕様）：
  *   POST /api/results                 … 戦績の保存（本文は GameResult.toRecord() の JSON）
@@ -47,7 +47,7 @@ public class LobbyApiClient {
             url = System.getenv("LOBBY_URL");
         }
         if (url == null || url.isBlank()) {
-            url = "http://localhost:8080";
+            url = "http://localhost:8083";
         }
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }

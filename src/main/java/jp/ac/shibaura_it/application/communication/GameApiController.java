@@ -51,7 +51,7 @@ public class GameApiController {
     private int time_limit;
 
     /** クライアント管理サーバの URL（application-app.properties の lobby.url。起動オプションで上書き可） */
-    @Value("${lobby.url:http://localhost:8080}")
+    @Value("${lobby.url:http://localhost:8083}")
     private String lobby_url;
 
     /** クライアントに知らせる WebSocket の URL の先頭。空ならリクエストのホスト名・ポートから作る */
