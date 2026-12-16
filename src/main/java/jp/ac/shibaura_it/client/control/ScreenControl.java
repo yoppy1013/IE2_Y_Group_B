@@ -56,7 +56,11 @@ public class ScreenControl {
         if (SwingUtilities.isEventDispatchThread()) {
             display(screen);
         } else {
-            SwingUtilities.invokeLater(() -> display(screen));
+            SwingUtilities.invokeLater(() -> {
+                if (screen == current_screen) {
+                    display(screen);
+                }
+            });
         }
     }
 
