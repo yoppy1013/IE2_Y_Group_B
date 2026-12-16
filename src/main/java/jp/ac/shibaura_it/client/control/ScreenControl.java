@@ -1,91 +1,154 @@
-package jp.ac.shibaura_it.client.control;
-
-import jp.ac.shibaura_it.client.boundaries.Boundary;
-import jp.ac.shibaura_it.client.communication.ClientCommunication;
-
-import javax.swing.JPanel;
-import javax.swing.SwingUtilities;
-
 /**
- * クライアントの画面を管理するクラス（クラス図 ScreenControl）。
- * <p>
- * 現在の画面（Boundary）を1つ持ち、その表示を指示する。
- * ボタンの処理や画面ごとの切り替え（screenTransition など）は Boundary が行う。
- * <pre>
- * ScreenControl screen_control = new ScreenControl(main_frame, cc);
- * screen_control.setCurrentScreen(boundary);
- * screen_control.showScreen();
- * </pre>
+ * 画面の切り替えを管理するクラス（クラス図 ScreenControl）
+ *
+ * ページ（index.html）は1枚のまま、中身だけを入れ替える。
+ * location.href などで別のページに移動すると、WebSocket が切れてログアウトになるため、
+ * 画面を変えるときは必ず showScreen を使う。
+ *
+ * 各画面は「room.html のような HTML」と「Boundary」の組で登録する（main.js）。
+ * Boundary には次のメソッドを用意する（必要なものだけでよい）。
+ *   setScreen(data)              … showScreen に渡されたデータを表示する
+ *   handleServerMessage(message) … サーバからのメッセージを処理する
  */
-public class ScreenControl {
-
-    /** 現在の画面。通信のスレッドからも参照されるため volatile にする */
-    private volatile Boundary current_screen;
-
-    /** 画面を載せる土台のパネル */
-    private final JPanel main_frame;
-
-    /** サーバとの通信。クラス図の関連に合わせて保持する（クラス図の3つのメソッドでは使わない） */
-    private final ClientCommunication cc;
+class ScreenControl {
 
     /**
-     * @param main_frame 画面を載せる土台のパネル
-     * @param cc         サーバとの通信（Boundary に渡すものと同じインスタンス）
-     * @throws IllegalArgumentException 引数が null のとき
+     * @param {HTMLElement} mainFrame 画面を入れる場所
+     * @param {HTMLElement} noticeArea 画面が変わっても見せたいお知らせを出す場所
      */
-    public ScreenControl(JPanel main_frame, ClientCommunication cc) {
-        if (main_frame == null || cc == null) {
-            throw new IllegalArgumentException("main_frame と cc は null にできません");
-        }
-        this.main_frame = main_frame;
-        this.cc = cc;
+    constructor(mainFrame, noticeArea) {
+        this.mainFrame = mainFrame;
+        this.noticeArea = noticeArea;
+
+        // 登録された画面（画面の名前 → { html, create }）
+        this.screens = new Map();
+
+        // 現在の画面
+        this.currentScreenName = null;
+        this.currentScreen = null;
+
+        // HTMLの読み込み中に次のメッセージが届いても順番が変わらないように、1つずつ処理する
+        this.queue = Promise.resolve();
     }
 
     /**
-     * 現在の画面を表示する。
-     * Swing の部品は専用のスレッド（EDT）で操作する必要があるため、
-     * 通信のスレッドなどから呼ばれたときは EDT に処理を任せて先に戻る。
-     *
-     * @throws IllegalStateException 現在の画面が設定されていないとき
+     * 画面を登録する。
+     * @param {string} name 画面の名前（シーケンス図の screenTransition の引数。例："room"）
+     * @param {string} html HTMLの場所（例："/room.html"）。この中の main 要素を表示する
+     * @param {function(): Object} create Boundaryを作る関数。HTMLを表示した後に呼ばれる
      */
-    public void showScreen() {
-        Boundary screen = current_screen;
-        if (screen == null) {
-            throw new IllegalStateException("先に setCurrentScreen で画面を設定してください");
-        }
-        if (SwingUtilities.isEventDispatchThread()) {
-            display(screen);
-        } else {
-            SwingUtilities.invokeLater(() -> {
-                if (screen == current_screen) {
-                    display(screen);
-                }
-            });
-        }
+    registerScreen(name, html, create) {
+        this.screens.set(name, { html, create });
     }
 
     /**
-     * 現在の画面を設定する。表示は {@link #showScreen()} で行う。
-     *
-     * @param current_screen 現在の画面
-     * @throws IllegalArgumentException current_screen が null のとき
+     * 画面を切り替える。
+     * @param {string} name 画面の名前
+     * @param {Object} [data] Boundaryの setScreen に渡すデータ
      */
-    public void setCurrentScreen(Boundary current_screen) {
-        if (current_screen == null) {
-            throw new IllegalArgumentException("current_screen は null にできません");
+    showScreen(name, data) {
+        this.enqueue(async () => {
+                await this.openScreen(name);
+
+        if (data !== undefined) {
+            this.currentScreen?.setScreen?.(data);
         }
-        this.current_screen = current_screen;
+        });
     }
 
-    /** @return 現在の画面。まだ設定されていなければ null */
-    public Boundary getCurrentScreen() {
-        return current_screen;
+    /**
+     * サーバからのメッセージを画面に渡す。その画面が表示されていなければ、先に切り替える。
+     * @param {string} name 画面の名前
+     * @param {Object} message
+     */
+    sendToScreen(name, message) {
+        this.enqueue(async () => {
+        if (this.currentScreenName !== name) {
+            await this.openScreen(name);
+        }
+        this.currentScreen?.handleServerMessage?.(message);
+        });
     }
 
-    /** 画面を組み立てて、土台のパネルを描き直す（EDT で呼ぶ） */
-    private void display(Boundary screen) {
-        screen.setScreen();
-        main_frame.revalidate();
-        main_frame.repaint();
+    /**
+     * サーバからのメッセージを、今表示している画面に渡す。
+     * @param {Object} message
+     */
+    sendToCurrentScreen(message) {
+        this.enqueue(() => this.currentScreen?.handleServerMessage?.(message));
+    }
+
+    /**
+     * お知らせを表示する。次に画面が切り替わるまで残る。
+     * @param {string} text
+     */
+    showNotice(text) {
+        this.enqueue(() => {
+                this.noticeArea.textContent = text;
+        });
+    }
+
+    /** メニュー画面を表示する（RoomBoundary から呼ばれる） */
+    showMenuScreen() {
+        this.showScreen("menu");
+    }
+
+    /** ゲーム画面を表示する（RoomBoundary から呼ばれる） */
+    showGameScreen(gameInfo) {
+        this.showScreen("battle", gameInfo);
+    }
+
+    /**
+     * 現在の画面を設定する。
+     * @param {string} name
+     * @param {Object|null} boundary
+     */
+    setCurrentScreen(name, boundary) {
+        this.currentScreenName = name;
+        this.currentScreen = boundary;
+    }
+
+    /** @returns {Object|null} 現在の画面のBoundary */
+    getCurrentScreen() {
+        return this.currentScreen;
+    }
+
+    /** HTMLを読み込んで表示し、Boundaryを作る。 */
+    async openScreen(name) {
+        this.noticeArea.textContent = "";
+
+        // 読み込みに失敗したときに、前の画面のBoundaryへメッセージが届かないようにする
+        this.setCurrentScreen(name, null);
+
+        const screen = this.screens.get(name);
+
+        if (screen === undefined) {
+            this.mainFrame.textContent = `「${name}」画面はまだ登録されていません（main.js）。`;
+            return;
+        }
+
+        try {
+            const response = await fetch(screen.html, { cache: "no-cache" });
+
+            if (!response.ok) {
+                throw new Error(`${screen.html}：${response.status}`);
+            }
+
+            const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            const styles = page.querySelectorAll("head style, head link[rel='stylesheet']");
+
+            this.mainFrame.replaceChildren(...styles, page.querySelector("main"));
+            this.setCurrentScreen(name, screen.create());
+        } catch (error) {
+            this.mainFrame.textContent = `「${name}」画面を表示できませんでした。`;
+            throw error;
+        }
+    }
+
+    /** 前の処理が終わってから次を実行する。失敗しても、その後の処理は続ける。 */
+    enqueue(action) {
+        this.queue = this.queue.then(action).catch(error => {
+                console.error("画面の処理に失敗しました。", error);
+        });
     }
 }
