@@ -53,7 +53,7 @@ onClick("start-game-button", () => boundary.startGame());
 // ゲーム画面
 onClick("play-button", () => boundary.playCards(battle_view.selectedCodes()));
 onClick("pass-button", () => boundary.pass());
-onClick("ability-button", () => boundary.useAbility(battle_view.target_name, battle_view.selectedCodes()));
+onClick("ability-button", () => boundary.useAbility(battle_view.target_name, battle_view.abilityCards()));
 
 // 結果画面（ホストだけ）
 onClick("continue-button", () => boundary.continueGame(true));

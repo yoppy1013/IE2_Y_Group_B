@@ -8,6 +8,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
+import jp.ac.shibaura_it.clientmanagement.control.ResultControl;
+import jp.ac.shibaura_it.clientmanagement.databaseserver.ResultData;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUser;
 import jp.ac.shibaura_it.clientmanagement.entity.LoginUserList;
 import jp.ac.shibaura_it.clientmanagement.entity.Room;
@@ -17,6 +20,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.io.IOException;
@@ -238,6 +242,59 @@ class ClientManagementCommunicationTest {
         assertDoesNotThrow(() -> comm.receiveMessage("s1", "{\"type\":\"CREATE_ROOM\"}"));
         assertDoesNotThrow(() -> comm.receiveMessage("s1", "{\"type\":\"NO_SUCH\"}"));
         assertDoesNotThrow(() -> comm.receiveMessage("s1", null));
+    }
+
+    @Test
+    @DisplayName("LEAVE_ROOM_退出処理後に本人へ LEFT_ROOM を返す")
+    void leaveRoomAcknowledgesAfterLeaving() throws Exception {
+        WebSocketSession session = mock(WebSocketSession.class);
+        when(session.getId()).thenReturn("s1");
+        when(session.isOpen()).thenReturn(true);
+        AtomicReference<String> sent_message = new AtomicReference<>();
+        doAnswer(invocation -> {
+            sent_message.set(((TextMessage) invocation.getArgument(0)).getPayload());
+            return null;
+        }).when(session).sendMessage(any());
+
+        LoginUser user = new LoginUser("alice", "s1");
+        assertTrue(login_user_list.add(user));
+        RoomControl room_control = mock(RoomControl.class);
+        comm.setRoomControl(room_control);
+        comm.afterConnectionEstablished(session);
+
+        comm.receiveMessage("s1", "{\"type\":\"LEAVE_ROOM\"}");
+
+        assertNotNull(sent_message.get());
+        JsonObject response = JsonParser.parseString(sent_message.get()).getAsJsonObject();
+        assertEquals(ClientManagementCommunication.LEFT_ROOM, response.get("type").getAsString());
+        assertTrue(response.getAsJsonObject("data").entrySet().isEmpty());
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(room_control, session);
+        order.verify(room_control).leaveRoom(user);
+        order.verify(session).sendMessage(any());
+    }
+
+    @Test
+    @DisplayName("GET_RESULTS_保存済みの役職を履歴に含める")
+    void getResultsIncludesSavedRole() {
+        ResultControl result_control = mock(ResultControl.class);
+        when(result_control.getResults("alice")).thenReturn(List.of(
+                new ResultData("1234", 1, "2026-12-20 10:00:00", "alice", "FUGO", 2, "B")));
+        AtomicReference<String> sent_message = new AtomicReference<>();
+        ClientManagementCommunication recording = new ClientManagementCommunication(null, login_user_list) {
+            @Override
+            public boolean sendMessage(LoginUser user, String message) {
+                sent_message.set(message);
+                return true;
+            }
+        };
+        recording.setResultControl(result_control);
+        recording.onGetResults(new LoginUser("alice", "s1"));
+
+        JsonObject response = JsonParser.parseString(sent_message.get()).getAsJsonObject();
+        assertEquals(ClientManagementCommunication.GET_RESULTS_RESULT, response.get("type").getAsString());
+        JsonObject row = response.getAsJsonObject("data").getAsJsonArray("results").get(0).getAsJsonObject();
+        assertEquals("B", row.get("role").getAsString());
+        assertEquals(2, row.get("order").getAsInt());
     }
 
     // ------------------------------------------------------------------

@@ -351,10 +351,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /**
      * UC006：ルームから退出する。ホストが退出したらルームを解散する（RoomControl.leaveRoom の中で行う）。
-     * 判断待ち：RoomControl ができたら、次の呼び出しを有効にする。
-     * <pre>
-     * room_control.leaveRoom(login_user);
-     * </pre>
+     * 退出処理のあと、退出した本人に LEFT_ROOM を返す（UC006 の 6.1）。
      */
     protected void onLeaveRoom(LoginUser login_user, JsonObject data) {
         if (roomControl == null) {
@@ -362,6 +359,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
             return;
         }
         roomControl.leaveRoom(login_user);
+        sendMessage(login_user, createMessage(LEFT_ROOM, null));
     }
 
     protected void onSignUp(String sessionId, JsonObject data) {
@@ -434,6 +432,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
             row.put("finishedAt", result.getFinishedAt());
             row.put("rank", result.getRank());
             row.put("order", result.getOrder());
+            row.put("role", result.getRole());
             rows.add(row);
         }
         LoginUser recipient = loginUser;

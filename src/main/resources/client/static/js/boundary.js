@@ -50,6 +50,9 @@ const LobbyType = Object.freeze({
     START_FAILED: "START_FAILED",
     RESULTS: "RESULTS",
     ERROR: "ERROR",
+    LOGOUT_SUCCESS: "LOGOUT_SUCCESS",
+    GAME_START_FAILED: "GAME_START_FAILED",
+    GET_RESULTS_RESULT: "GET_RESULTS_RESULT",
 });
 
 // ---- アプリケーションサーバとのメッセージの種類（AppCommunication・GameControl と揃える） ----
@@ -278,13 +281,25 @@ class Boundary {
             case LobbyType.LOGIN_FAILED:
                 this.showNotice(data.message, true);
                 break;
-                
+            case LobbyType.LOGOUT_SUCCESS:
+                this.closeApp();
+                this.user_name = null;
+                this.room_info = null;
+                this.last_state = null;
+                this.showScreen(ScreenName.START);
+                break;
+
             case LobbyType.ROOM_UPDATED:
                 this.receiveRoomUpdated(data);
                 break;
             case LobbyType.JOIN_FAILED:
+                this.showNotice(data.message || this.joinFailureMessage(data.result), true);
+                break;
             case LobbyType.START_FAILED:
-                this.showNotice(data.message, true);
+                this.showNotice(data.message || "ゲームを開始できませんでした。", true);
+                break;
+            case LobbyType.GAME_START_FAILED:
+                this.showNotice("ゲームを開始できませんでした。", true);
                 break;
             case LobbyType.LEFT_ROOM:
                 this.room_info = null;
@@ -299,11 +314,11 @@ class Boundary {
             case LobbyType.GAME_STARTED:
                 this.joinGame(data.wsUrl, data.roomPassword, data.gameToken);
                 break;
-            case LobbyType.RESULTS:
-                if (data.result === SUCCESS) {
-                    this.showScreen(ScreenName.STATS, data);
+            case LobbyType.GET_RESULTS_RESULT:
+                if (data.error) {
+                    this.showNotice(data.error, true);
                 } else {
-                    this.showNotice(data.message, true);
+                    this.showScreen(ScreenName.STATS, this.statsData(data.results || []));
                 }
                 break;
             case LobbyType.ERROR:
@@ -312,6 +327,57 @@ class Boundary {
             default:
                 console.warn("知らない種類のメッセージです", message);
         }
+    }
+
+    /** JOIN_FAILED の result コードを、ルーム参加画面で表示する文言にする。 */
+    joinFailureMessage(result) {
+        const messages = {
+            EMPTY_INPUT: ClientText.EMPTY_ROOM_ID,
+            NOT_FOUND: "指定されたルームが見つかりません。",
+            FULL: "ルームが満員です。",
+            IN_GAME: "ゲーム中のルームには参加できません。",
+            ALREADY_IN_ROOM: "すでにルームに参加しています。",
+        };
+        return messages[result] || "ルームに参加できませんでした。";
+    }
+
+    /** 戦績 API のユーザ別・ゲーム別行を、戦績画面が表示する集計にする。 */
+    statsData(results) {
+        const records = [...results];
+        const rankCounts = [0, 0, 0, 0];
+        let rankTotal = 0;
+        let rankedGames = 0;
+        for (const record of records) {
+            const order = Number(record.order);
+            if (Number.isInteger(order) && order >= 1 && order <= rankCounts.length) {
+                rankCounts[order - 1]++;
+                rankTotal += order;
+                rankedGames++;
+            }
+        }
+
+        records.sort((a, b) => String(b.finishedAt || "").localeCompare(String(a.finishedAt || "")));
+        const rankTitles = {
+            DAIHUGO: "大富豪",
+            FUGO: "富豪",
+            HINMIN: "貧民",
+            DAIHINMIN: "大貧民",
+        };
+        return {
+            totalGames: records.length,
+            winRate: records.length
+                ? Math.round((records.filter(record => Number(record.order) === 1).length / records.length) * 100)
+                : 0,
+            averageRank: rankedGames ? rankTotal / rankedGames : 0,
+            hasHistory: records.length > 0,
+            message: records.length ? "" : "戦績がありません。",
+            rankCounts,
+            recent: records.map(record => ({
+                playedAt: record.finishedAt,
+                title: rankTitles[record.rank] || "-",
+                role: record.role ? `役職${record.role}` : undefined,
+            })),
+        };
     }
 
     /** ルームの状態が届いた。ルームの画面にいれば表示する。ゲーム中・結果表示中は覚えておくだけ。 */

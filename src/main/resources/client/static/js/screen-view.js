@@ -14,6 +14,7 @@ let shown_screen = "start";
 const ScreenView = {
     /** 画面を切り替えて、data の内容を表示する */
     showScreen(screen_name, data) {
+        battle_view.stopCountdown();
         document.querySelectorAll(".screen").forEach((section) => {
             section.hidden = section.id !== `${screen_name}-screen`;
         });
@@ -187,17 +188,28 @@ const NUMBER_NAMES = { 1: "A", 11: "J", 12: "Q", 13: "K" };
 const battle_view = {
     my_name: null,
     state: null,
-    selected_codes: new Set(),   // 選んでいる手札のカード
+    selected_indices: new Set(), // 選んでいる手札の位置（同じコードも別々に選ぶ）
+    selection_hand: [],
+    discard_index: null,
+    selection_discard: [],
+    countdown_timer: null,
+    countdown_deadline: null,
     target_name: null,           // 能力の相手（役職A）。相手の席を押して選ぶ
 
     reset(my_name) {
         this.my_name = my_name;
         this.state = null;
-        this.selected_codes.clear();
+        this.stopCountdown();
+        this.selected_indices.clear();
+        this.selection_hand = [];
+        this.discard_index = null;
+        this.selection_discard = [];
         this.target_name = null;
         ["seat-left", "seat-top", "seat-right"].forEach((seat_id) => renderSeat(seat_id, null, this));
         document.getElementById("field-cards").replaceChildren();
         document.getElementById("my-hand").replaceChildren();
+        document.getElementById("discard-cards").replaceChildren();
+        document.getElementById("discard-area").hidden = true;
         setText("my-name", my_name);
         setText("my-role", "役職 ?");
         setText("battle-status", "他のプレイヤーの接続を待っています…");
@@ -234,31 +246,82 @@ const battle_view = {
         role_badge.title = state.myRoleDescription || "";
         setText("my-role-description", state.myRoleDescription || "");
         const hand = state.myHand || [];
-        for (const code of [...this.selected_codes]) {
-            if (!hand.includes(code)) {
-                this.selected_codes.delete(code);
-            }
+        if (hand.length !== this.selection_hand.length || hand.some((code, index) => code !== this.selection_hand[index])) {
+            this.selected_indices.clear();
         }
+        this.selection_hand = [...hand];
         const hand_box = document.getElementById("my-hand");
-        hand_box.replaceChildren(...hand.map((code) => {
-            const card = makeCard(code);
-            card.classList.toggle("selected", this.selected_codes.has(code));
+        const focused_hand_index = [...hand_box.children].indexOf(document.activeElement);
+        hand_box.replaceChildren(...hand.map((code, index) => {
+            const card = makeCard(code, true);
+            setCardSelected(card, this.selected_indices.has(index));
             card.addEventListener("click", () => {
-                if (this.selected_codes.has(code)) {
-                    this.selected_codes.delete(code);
+                if (this.selected_indices.has(index)) {
+                    this.selected_indices.delete(index);
                 } else {
-                    this.selected_codes.add(code);
+                    this.selected_indices.add(index);
                 }
-                card.classList.toggle("selected");
+                setCardSelected(card, this.selected_indices.has(index));
             });
             return card;
         }));
+        if (focused_hand_index >= 0) {
+            hand_box.children[Math.min(focused_hand_index, hand.length - 1)]?.focus();
+        }
+
+        const discard = field.discard || [];
+        if (discard.length !== this.selection_discard.length || discard.some((code, index) => code !== this.selection_discard[index])) {
+            this.discard_index = null;
+        }
+        this.selection_discard = [...discard];
+        document.getElementById("discard-area").hidden = state.myRole !== "B";
+        const discard_box = document.getElementById("discard-cards");
+        const focused_discard_index = [...discard_box.children].indexOf(document.activeElement);
+        discard_box.replaceChildren(...discard.map((code, index) => {
+            const card = makeCard(code, true);
+            setCardSelected(card, this.discard_index === index);
+            card.addEventListener("click", () => {
+                this.discard_index = this.discard_index === index ? null : index;
+                [...discard_box.children].forEach((item, position) => setCardSelected(item, position === this.discard_index));
+            });
+            return card;
+        }));
+        if (focused_discard_index >= 0 && state.myRole === "B") {
+            discard_box.children[Math.min(focused_discard_index, discard.length - 1)]?.focus();
+        }
 
         // 手番・選択待ちの表示
         setText("battle-status", this.statusText(state));
-        setText("battle-sub-status", state.select ? state.select.message
-            : (state.state === "PLAYING" && state.remainingTime != null ? `残り ${state.remainingTime} 秒` : ""));
+        this.syncCountdown(state);
         this.updateButtons();
+    },
+
+    stopCountdown() {
+        clearInterval(this.countdown_timer);
+        this.countdown_timer = null;
+        this.countdown_deadline = null;
+    },
+
+    syncCountdown(state) {
+        this.stopCountdown();
+        const active = state.state === "PLAYING" && !state.waitingContinue;
+        const seconds = state.remainingTime;
+        const timed = active && Number.isFinite(seconds) && state.timeLimit > 0;
+        const message = state.select ? state.select.message : "";
+        if (!timed) {
+            setText("battle-sub-status", message);
+            return;
+        }
+        this.countdown_deadline = performance.now() + Math.max(0, seconds) * 1000;
+        const update = () => {
+            const remaining = Math.max(0, Math.ceil((this.countdown_deadline - performance.now()) / 1000));
+            setText("battle-sub-status", [message, `残り ${remaining} 秒`].filter(Boolean).join("　"));
+            if (remaining === 0) {
+                this.stopCountdown();
+            }
+        };
+        this.countdown_timer = setInterval(update, 250);
+        update();
     },
 
     statusText(state) {
@@ -290,14 +353,26 @@ const battle_view = {
     },
 
     selectedCodes() {
-        return [...this.selected_codes];
+        return [...this.selected_indices].map((index) => this.selection_hand[index]);
+    },
+
+    abilityCards() {
+        if (this.state && this.state.myRole === "B") {
+            return this.discard_index === null ? [] : [this.selection_discard[this.discard_index]];
+        }
+        return this.state && this.state.myRole === "A" ? this.selectedCodes() : [];
     },
 
     toggleTarget(player_name) {
         this.target_name = this.target_name === player_name ? null : player_name;
-        if (this.state) {
-            this.renderState(this.state);
-        }
+        ["seat-left", "seat-top", "seat-right"].forEach((seat_id) => {
+            const seat = document.getElementById(seat_id);
+            const selected = seat.dataset.player === this.target_name;
+            seat.classList.toggle("target", selected);
+            if (seat.dataset.player) {
+                seat.setAttribute("aria-pressed", String(selected));
+            }
+        });
     },
 };
 
@@ -310,7 +385,16 @@ function renderSeat(seat_id, player, view) {
     const seat = document.getElementById(seat_id);
     seat.replaceChildren();
     seat.onclick = null;
+    seat.onkeydown = null;
+    seat.setAttribute("role", "button");
+    seat.setAttribute("aria-disabled", String(!player));
+    seat.tabIndex = player ? 0 : -1;
+    seat.dataset.player = player ? player.userName : "";
     if (!player) {
+        seat.removeAttribute("aria-pressed");
+        seat.removeAttribute("title");
+        seat.setAttribute("aria-label", "空席");
+        seat.classList.remove("target", "turn", "disconnected");
         seat.classList.add("empty");
         return;
     }
@@ -319,6 +403,8 @@ function renderSeat(seat_id, player, view) {
     seat.classList.toggle("turn", state.currentPlayer === player.userName);
     seat.classList.toggle("target", view.target_name === player.userName);
     seat.classList.toggle("disconnected", player.connected === false);
+    seat.setAttribute("aria-pressed", String(view.target_name === player.userName));
+    seat.setAttribute("aria-label", `${player.userName} さんを能力の相手に選ぶ`);
 
     const name = document.createElement("div");
     name.className = "seat-name";
@@ -342,11 +428,24 @@ function renderSeat(seat_id, player, view) {
     seat.append(name, detail, condition, backs);
     seat.title = "押すと、能力の相手に選びます（役職Aなど）";
     seat.onclick = () => view.toggleTarget(player.userName);
+    seat.onkeydown = (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            if (!event.repeat) {
+                seat.onclick();
+            }
+        }
+    };
 }
 
 /** カード1枚（"S3"・"H10"・"JK" などのコードから作る） */
-function makeCard(code) {
-    const card = document.createElement("div");
+function makeCard(code, selectable = false) {
+    const card = document.createElement(selectable ? "button" : "div");
+    if (selectable) {
+        card.type = "button";
+        card.setAttribute("aria-label", code);
+        card.setAttribute("aria-pressed", "false");
+    }
     card.className = "card face";
     card.dataset.code = code;
     if (code === "JK") {
@@ -361,6 +460,11 @@ function makeCard(code) {
     card.querySelector(".card-number").textContent = NUMBER_NAMES[number] || String(number);
     card.querySelector(".card-suit").textContent = SUIT_MARKS[suit] || suit;
     return card;
+}
+
+function setCardSelected(card, selected) {
+    card.classList.toggle("selected", selected);
+    card.setAttribute("aria-pressed", String(selected));
 }
 
 function rankTitle(rank_name) {

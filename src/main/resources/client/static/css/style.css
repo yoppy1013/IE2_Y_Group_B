@@ -657,17 +657,29 @@ input:focus {
     letter-spacing: 0.05em;
 }
 
-.hand .card.face {
+button.card.face {
+    font: inherit;
+    padding: 0;
     cursor: pointer;
 }
 
-.hand .card.face:hover {
+button.card.face:hover {
     transform: translateY(-6px);
 }
 
-.hand .card.face.selected {
+button.card.face.selected {
     transform: translateY(-18px);
     box-shadow: 0 0 0 3px var(--gold), 0 8px 16px rgba(0, 0, 0, 0.35);
+}
+
+button.card:focus-visible, .seat:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 4px;
+}
+
+#discard-cards {
+    flex-wrap: wrap;
+    padding-top: 20px;
 }
 
 .field .card-row {
