@@ -35,6 +35,10 @@ const LobbyType = Object.freeze({
     START_GAME: "START_GAME",
     GET_RESULTS: "GET_RESULTS",
     // サーバ → クライアント
+    SIGN_UP_SUCCESS: "SIGN_UP_SUCCESS",
+    SIGN_UP_FAILED: "SIGN_UP_FAILED",
+    LOGIN_SUCCESS: "LOGIN_SUCCESS",
+    LOGIN_FAILED: "LOGIN_FAILED",
     SIGN_UP_RESULT: "SIGN_UP_RESULT",
     LOGIN_RESULT: "LOGIN_RESULT",
     LOGOUT_RESULT: "LOGOUT_RESULT",
@@ -257,27 +261,24 @@ class Boundary {
     receiveFromLobby(message) {
         const data = message.data || {};
         switch (message.type) {
-            case LobbyType.SIGN_UP_RESULT:
-                if (data.result === SUCCESS) {
-                    this.showScreen(ScreenName.LOGIN);            // 新規登録の後はログインへ（UC001）
-                    this.showNotice(data.message, false);
-                } else {
-                    this.showNotice(data.message, true);
-                }
+            case LobbyType.SIGN_UP_SUCCESS:
+                this.showScreen(ScreenName.LOGIN);
+                this.showNotice("新規登録が完了しました。", false);
                 break;
-            case LobbyType.LOGIN_RESULT:
-                if (data.result === SUCCESS) {
-                    this.user_name = data.userName;
-                    this.showScreen(ScreenName.MAIN, this.mainData());
-                } else {
-                    this.showNotice(data.message, true);
-                }
+
+            case LobbyType.SIGN_UP_FAILED:
+                this.showNotice(data.message, true);
                 break;
-            case LobbyType.LOGOUT_RESULT:
-                this.user_name = null;
-                this.room_info = null;
-                this.showScreen(ScreenName.START);                // UC003：スタート画面に戻る
+
+            case LobbyType.LOGIN_SUCCESS:
+                this.user_name = data.userName;
+                this.showScreen(ScreenName.MAIN, this.mainData());
                 break;
+
+            case LobbyType.LOGIN_FAILED:
+                this.showNotice(data.message, true);
+                break;
+                
             case LobbyType.ROOM_UPDATED:
                 this.receiveRoomUpdated(data);
                 break;
@@ -296,7 +297,7 @@ class Boundary {
                 this.showNotice(data.message, true);
                 break;
             case LobbyType.GAME_STARTED:
-                this.joinGame(data.wsUrl, data.roomCode, data.sessionId);
+                this.joinGame(data.wsUrl, data.roomPassword, data.gameToken);
                 break;
             case LobbyType.RESULTS:
                 if (data.result === SUCCESS) {
@@ -330,14 +331,22 @@ class Boundary {
     // =================================================================
 
     /** ゲームが用意できたので、アプリケーションサーバに接続して参加する（UC007 の続き） */
-    joinGame(ws_url, room_code, session_id) {
+    joinGame(ws_url, room_code, game_token) {
         this.closeApp();
         this.last_state = null;
+
         this.app_communication = this.connectTo(ws_url);
+
         this.app_communication.sendMessage({
-            type: GameType.JOIN, roomCode: room_code, userName: this.user_name, sessionId: session_id,
+            type: GameType.JOIN,
+            roomCode: room_code,
+            userName: this.user_name,
+            gameToken: game_token,
         });
-        this.showScreen(ScreenName.BATTLE, { userName: this.user_name });
+
+        this.showScreen(ScreenName.BATTLE, {
+            userName: this.user_name
+        });
     }
 
     receiveFromApp(message) {

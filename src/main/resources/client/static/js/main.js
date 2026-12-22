@@ -14,7 +14,14 @@ const boundary = new Boundary(
 document.querySelectorAll("[data-open]").forEach((element) => {
     element.addEventListener("click", (event) => {
         event.preventDefault();
+
+        console.log("ボタンがクリックされました");
+        console.log("遷移先:", element.dataset.open);
+        console.log("現在の画面:", boundary.current_screen);
+
         boundary.openScreen(element.dataset.open);
+
+        console.log("遷移後の画面:", boundary.current_screen);
     });
 });
 
@@ -32,6 +39,8 @@ function submitOnEnter(button_id, ...input_ids) {
         });
     });
 }
+
+
 
 onClick("register-button", () => boundary.signUp(valueOf("register-user-name"), valueOf("register-password")));
 onClick("login-button", () => boundary.login(valueOf("login-user-name"), valueOf("login-password")));
