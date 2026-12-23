@@ -222,6 +222,7 @@ public final class GameControl {
         }
         role_control.assignTurnOrder(game.getPlayers(), game.getGameCount() + 1);
         game.nextGame();
+        game.getField().resetAll();
         role_control.assignRoles(game.getPlayers());
         resetAbilityUsage(game.getPlayers());
         current_player = null;

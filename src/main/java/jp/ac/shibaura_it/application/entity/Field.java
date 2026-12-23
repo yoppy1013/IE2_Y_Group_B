@@ -9,7 +9,7 @@ import java.util.List;
  *
  * current_cards : 場の一番上にある（最後に出された）カード
  * last_player   : 最後にカードを出したプレイヤー
- * discard_card  : このフェーズの捨て札（下に重なったカードと10捨てで捨てたカード）。役職Bはここから拾う
+ * discard_card  : このゲームの捨て札（流れたカードと10捨てで捨てたカード）。全員に公開し、役職Bはここから拾う
  */
 public class Field {
 
@@ -40,8 +40,15 @@ public class Field {
         return discard_card.remove(card);
     }
 
-    /** 場を流す（場のカード・捨て札・最後に出した人をすべて消す） */
+    /** 場を流す（場のカードを捨て札に移し、場と最後に出した人を消す。捨て札はゲームの間ずっと残す） */
     public void clear() {
+        discard_card.addAll(current_cards);
+        current_cards.clear();
+        last_player = null;
+    }
+
+    /** 新しいゲームを始めるときに、場と捨て札をすべて消す */
+    public void resetAll() {
         current_cards.clear();
         discard_card.clear();
         last_player = null;
@@ -60,7 +67,7 @@ public class Field {
         return last_player;
     }
 
-    /** このフェーズの捨て札（読み取り専用） */
+    /** このゲームの捨て札（読み取り専用） */
     public List<Card> getDiscardCard() {
         return Collections.unmodifiableList(discard_card);
     }
