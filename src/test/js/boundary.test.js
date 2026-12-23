@@ -3,10 +3,10 @@ const assert = require("node:assert/strict");
 const { Boundary, ScreenName } = require("../../main/resources/client/static/js/boundary.js");
 
 function makeBoundary() {
-    const calls = { screens: [], notices: [] };
+    const calls = { screens: [], updates: [], notices: [] };
     const screenView = {
         showScreen: (...args) => calls.screens.push(args),
-        updateScreen() {},
+        updateScreen: (...args) => calls.updates.push(args),
         showNotice: (...args) => calls.notices.push(args),
     };
     const boundary = new Boundary(screenView, () => {
@@ -108,6 +108,30 @@ test("GAME_START_FAILED displays the client-facing start failure message", () =>
     boundary.receiveFromLobby({ type: "GAME_START_FAILED", data: { roomPassword: "1234" } });
 
     assert.deepEqual(calls.notices, [["ゲームを開始できませんでした。", "error"]]);
+});
+
+test("a game ERROR is shown at the top and kept in the battle log as a private line", () => {
+    const { boundary, calls } = makeBoundary();
+    boundary.current_screen = ScreenName.BATTLE;
+
+    for (const message of ["bob はすでに上がっています", "場のカードより強いカードを出してください"]) {
+        boundary.receiveFromApp({ type: "ERROR", message });
+        assert.deepEqual(calls.notices.at(-1), [message, "error"]);
+        assert.deepEqual(calls.updates.at(-1),
+            [ScreenName.BATTLE, { kind: "notice", text: message, is_private: true, is_error: true }]);
+    }
+    assert.equal(calls.notices.length, 2);
+    assert.equal(calls.updates.length, 2);
+});
+
+test("a game ERROR outside the battle screen is only shown at the top", () => {
+    const { boundary, calls } = makeBoundary();
+    boundary.current_screen = ScreenName.RESULT;
+
+    boundary.receiveFromApp({ type: "ERROR", message: "現在は選択できません" });
+
+    assert.deepEqual(calls.notices, [["現在は選択できません", "error"]]);
+    assert.deepEqual(calls.updates, []);
 });
 
 test("GET_RESULTS_RESULT aggregates persisted user rows and displays saved roles", () => {

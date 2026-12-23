@@ -467,7 +467,9 @@ class Boundary {
                 this.showNotice(message.message, message.reason !== "END");
                 break;
             case GameType.ERROR:
+                // 上部のお知らせはすぐ消えるので、断られた理由をゲームの記録にも本人だけの行として残す
                 this.showNotice(message.message, true);
+                this.updateScreen(ScreenName.BATTLE, { kind: "notice", text: message.message, is_private: true, is_error: true });
                 break;
             default:
                 console.warn("知らない種類のメッセージです", message);

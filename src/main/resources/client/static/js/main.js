@@ -50,10 +50,26 @@ onClick("join-room-button", () => boundary.joinRoom(valueOf("room-id-input")));
 onClick("leave-room-button", () => boundary.leaveRoom());
 onClick("start-game-button", () => boundary.startGame());
 
-// ゲーム画面
-onClick("play-button", () => boundary.playCards(battle_view.selectedCodes()));
+// ゲーム画面（能力の選択中は、「出す」が「決定」、「能力を発動」が「能力をやめる」になる）
+function sendAbility() {
+    boundary.useAbility(battle_view.target_name, battle_view.abilityCards());
+}
+
+onClick("play-button", () => {
+    if (!battle_view.is_choosing_ability) {
+        boundary.playCards(battle_view.selectedCodes());
+    } else if (battle_view.decideAbility()) {
+        sendAbility();
+    }
+});
 onClick("pass-button", () => boundary.pass());
-onClick("ability-button", () => boundary.useAbility(battle_view.target_name, battle_view.abilityCards()));
+onClick("ability-button", () => {
+    if (battle_view.is_choosing_ability) {
+        battle_view.cancelAbility();
+    } else if (battle_view.startAbility()) {
+        sendAbility();
+    }
+});
 
 // 結果画面（ホストだけ）
 onClick("continue-button", () => boundary.continueGame(true));
