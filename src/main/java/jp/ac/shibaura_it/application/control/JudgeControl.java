@@ -87,7 +87,8 @@ public class JudgeControl {
     public boolean canPass(Player player) {
         return game.getState() == GameState.PLAYING
                 && !player.isFinished()
-                && !game.getPhase().hasPassed(player);
+                && !game.getPhase().hasPassed(player)
+                && !game.getField().isEmpty();
     }
 
     /**

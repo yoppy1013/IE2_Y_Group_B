@@ -295,14 +295,23 @@ class GameControlTest {
         assertSame(cur, gc.getCurrentPlayer()); // 能力を使っても手番は続く
         gc.handleAbilityAction(cur, action.toString());
         assertTrue(types(comms.get(cur.getUserName())).contains("ERROR"));
-        // 親がパス → 全員パスして場が流れると能力の使用状態がリセットされる
+        // 場が空のときはパスできないので、カードを1枚出してから、他の全員がパスして場を流す
+        gc.handlePass(cur);
+        assertSame(cur, gc.getCurrentPlayer());
+        assertTrue(gc.getGame().getField().isEmpty());
+        assertFalse(gc.getGame().getPhase().hasPassed(cur));
+        Card played = cur.getHand().stream()
+                .filter(card -> !card.isJoker() && !List.of(7, 8, 10).contains(card.getNumber()))
+                .findFirst().orElseThrow();
+        assertTrue(gc.handlePlay(cur, List.of(played)));
+        assertFalse(gc.getGame().getField().isEmpty());
+        // 他の全員がパスして場が流れると能力の使用状態がリセットされる
         for (int i = 0; i < 4 && cur.isAbilityUsed(); i++) {
             gc.handlePass(gc.getCurrentPlayer());
         }
         assertFalse(cur.isAbilityUsed());
-        while (gc.getCurrentPlayer() != cur) {
-            gc.handlePass(gc.getCurrentPlayer());
-        }
+        assertSame(cur, gc.getCurrentPlayer());
+        assertTrue(gc.getGame().getField().isEmpty());
         JsonArray newCards = new JsonArray();
         cur.getHand().subList(0, cur.getHandCount() / 2).forEach(card -> newCards.add(card.toCode()));
         action.add("cards", newCards);
