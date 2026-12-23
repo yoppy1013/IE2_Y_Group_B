@@ -312,7 +312,11 @@ public final class GameControl {
      * @return 出せたら true（出せなければ本人に ERROR を送って false）
      */
     public synchronized boolean handlePlay(Player player, List<Card> cards) {
-        String error = checkTurn(player);
+        return handlePlay(player, cards, false);
+    }
+
+    private boolean handlePlay(Player player, List<Card> cards, boolean timed_out) {
+        String error = checkTurn(player, timed_out);
         if (error == null) {
             error = judge_control.checkPlay(player, cards);
         }
@@ -356,7 +360,11 @@ public final class GameControl {
 
     /** パスする（UC102） */
     public synchronized void handlePass(Player player) {
-        String error = checkTurn(player);
+        handlePass(player, false);
+    }
+
+    private void handlePass(Player player, boolean timed_out) {
+        String error = checkTurn(player, timed_out);
         if (error == null && !judge_control.canPass(player)) {
             error = "パスできません";
         }
@@ -419,6 +427,10 @@ public final class GameControl {
         Pending pending = findPending(player);
         if (pending == null) {
             sendError(player, "カードの選択は求められていません");
+            return;
+        }
+        if (time_control.isExpired()) {
+            sendError(player, "持ち時間が切れています");
             return;
         }
         if (cards == null || cards.size() != pending.count()) {
@@ -660,9 +672,9 @@ public final class GameControl {
                     weakest = c;
                 }
             }
-            handlePlay(p, List.of(weakest));
+            handlePlay(p, List.of(weakest), true);
         } else {
-            handlePass(p);
+            handlePass(p, true);
         }
     }
 
@@ -670,6 +682,10 @@ public final class GameControl {
 
     /** 手番の操作ができるか（できなければ理由を返す） */
     private String checkTurn(Player player) {
+        return checkTurn(player, false);
+    }
+
+    private String checkTurn(Player player, boolean timed_out) {
         if (game.getState() != GameState.PLAYING || waiting_continue) {
             return "現在は操作できません";
         }
@@ -678,6 +694,9 @@ public final class GameControl {
         }
         if (player != current_player) {
             return "あなたの手番ではありません";
+        }
+        if (!timed_out && time_control.isExpired()) {
+            return "持ち時間が切れています";
         }
         return null;
     }
@@ -728,7 +747,7 @@ public final class GameControl {
     /**
      * 本人向けの STATE を作る。
      * 例: {"type":"STATE","roomCode":"123456","gameCount":1,"state":"PLAYING","host":"taro",
-     *      "currentPlayer":"hanako","parent":"taro","revolution":false,"timeLimit":30,"remainingTime":30,
+     *      "currentPlayer":"hanako","parent":"taro","revolution":false,"timeLimit":30,"remainingTime":30,"remainingMillis":30000,
      *      "myName":"taro","myRole":"A","myHand":["S3","H5",...],
      *      "players":[{"userName":"taro","turnOrder":1,"role":"A","handCount":13,"passed":false,
      *                  "abilityUsed":false,"finished":false,"rank":null,"previousRank":null,"connected":true}, ...],
@@ -749,6 +768,8 @@ public final class GameControl {
         json.addProperty("revolution", game.isRevolution());
         json.addProperty("timeLimit", time_control.getTimeLimit());
         json.addProperty("remainingTime", time_control.getRemainingTime());
+        // 画面の残り時間の表示用（remainingTime は1秒単位で切り上がっているため、手番の途中で送ると最大1秒多く見える）
+        json.addProperty("remainingMillis", time_control.getRemainingMillis());
         json.addProperty("myName", me.getUserName());
         json.addProperty("myRole", me.getRole());
         json.addProperty("myRoleDescription", RoleControl.describe(me.getRole()));

@@ -16,6 +16,9 @@ const ScreenView = {
     showScreen(screen_name, data) {
         battle_view.stopCountdown();
         battle_view.endAbilityChoice();
+        if (screen_name !== "battle") {
+            battle_view.clearMyTurn();
+        }
         document.querySelectorAll(".screen").forEach((section) => {
             section.hidden = section.id !== `${screen_name}-screen`;
         });
@@ -187,6 +190,8 @@ const screen_updaters = {
 // ---------------------------------------------------------------------
 
 const SUIT_MARKS = { S: "♠", H: "♥", D: "♦", C: "♣" };
+/** ブラウザのタブの題名（index.html の <title> と同じ） */
+const PAGE_TITLE = "大富豪";
 const NUMBER_NAMES = { 1: "A", 11: "J", 12: "Q", 13: "K" };
 
 const battle_view = {
@@ -208,6 +213,7 @@ const battle_view = {
         this.stopCountdown();
         this.is_choosing_ability = false;
         this.is_ability_sent = false;
+        this.clearMyTurn();
         this.selected_indices.clear();
         this.selection_hand = [];
         this.discard_index = null;
@@ -313,6 +319,49 @@ const battle_view = {
         setText("battle-status", this.statusText(state));
         this.syncCountdown(state);
         this.updateButtons();
+        this.renderMyTurn(state);
+    },
+
+    /**
+     * 自分が操作する番かどうかを目立たせる。
+     * 自分の手番のときと、カードの選択（7渡し・10捨て・カード交換）を求められているときに表示する。
+     *   ・自分の枠を、相手の手番の席と同じ金色の枠で囲み、4.8秒間（3回）点滅させる（style.css の .my-area.turn）
+     *   ・名前の横に「あなたの番です」（選択のときは「カードを選んでください」）の札を出す
+     *   ・場の下の案内文を金色にする
+     *   ・ブラウザのタブの題名にも出す（別のタブを見ていても気づける）
+     */
+    renderMyTurn(state) {
+        const is_playing = state.state === "PLAYING" && !state.waitingContinue;
+        const must_select = is_playing && !!state.select;
+        const my_turn = is_playing && !state.select && !(state.waitingSelect || []).length
+            && state.currentPlayer === state.myName;
+        const active = my_turn || must_select;
+        const label = must_select ? "カードを選んでください" : "あなたの番です";
+
+        const area = document.getElementById("my-area");
+        area.classList.toggle("turn", active);
+        const badge = document.getElementById("my-turn-badge");
+        badge.hidden = !active;
+        badge.textContent = label;
+        const announcement = document.getElementById("turn-announcement");
+        const announcement_text = active ? label : "";
+        if (announcement.textContent !== announcement_text) {
+            announcement.textContent = announcement_text;
+        }
+        document.getElementById("battle-status").classList.toggle("my-turn", active);
+        document.title = active ? `▶ ${label}｜${PAGE_TITLE}` : PAGE_TITLE;
+    },
+
+    /** 自分の番の表示を消す（ゲーム画面を離れるとき・リセットのとき） */
+    clearMyTurn() {
+        document.getElementById("my-area").classList.remove("turn");
+        document.getElementById("my-turn-badge").hidden = true;
+        const announcement = document.getElementById("turn-announcement");
+        if (announcement.textContent !== "") {
+            announcement.textContent = "";
+        }
+        document.getElementById("battle-status").classList.remove("my-turn");
+        document.title = PAGE_TITLE;
     },
 
     stopCountdown() {
@@ -324,13 +373,16 @@ const battle_view = {
     syncCountdown(state) {
         this.stopCountdown();
         const active = state.state === "PLAYING" && !state.waitingContinue;
-        const seconds = state.remainingTime;
-        const timed = active && Number.isFinite(seconds) && state.timeLimit > 0;
+        // remainingMillis（実際の残り）があればそれを使う。remainingTime は1秒単位なので最大1秒多く見える
+        const millis = Number.isFinite(state.remainingMillis)
+            ? state.remainingMillis
+            : state.remainingTime * 1000;
+        const timed = active && Number.isFinite(millis) && state.timeLimit > 0;
         if (!timed) {
             this.showSubStatus();
             return;
         }
-        this.countdown_deadline = performance.now() + Math.max(0, seconds) * 1000;
+        this.countdown_deadline = performance.now() + Math.max(0, millis);
         const update = () => {
             if (this.showSubStatus() === 0) {
                 clearInterval(this.countdown_timer);    // 締切は残す（あとで文だけ変えても「残り 0 秒」と出すため）
