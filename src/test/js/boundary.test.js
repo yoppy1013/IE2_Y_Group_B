@@ -15,6 +15,44 @@ function makeBoundary() {
     return { boundary, calls };
 }
 
+test("GAME_STARTED connects to a loopback game URL through the configured lobby host", () => {
+    const { boundary } = makeBoundary();
+    const connections = [];
+    const messages = [];
+    boundary.lobby_url = "ws://192.168.1.10:8083/lobby/ws";
+    boundary.communication_factory = (url) => {
+        connections.push(url);
+        return { sendMessage: message => messages.push(message) };
+    };
+    boundary.user_name = "alice";
+    boundary.connectLobby();
+
+    boundary.receiveFromLobby({
+        type: "GAME_STARTED",
+        data: { wsUrl: "ws://localhost:8081/app/game?room=1", roomPassword: "1234", gameToken: "token" },
+    });
+
+    assert.deepEqual(connections, [
+        "ws://192.168.1.10:8083/lobby/ws",
+        "ws://192.168.1.10:8081/app/game?room=1",
+    ]);
+    assert.deepEqual(messages, [{ type: "JOIN", roomCode: "1234", userName: "alice", gameToken: "token" }]);
+});
+
+test("game URL rewriting preserves explicit hosts and handles loopback and invalid URLs", () => {
+    const cases = [
+        ["ws://127.0.0.1:8081/app/game", "ws://example.com:8083/lobby/ws", "ws://example.com:8081/app/game"],
+        ["ws://[::1]:8081/app/game", "ws://[2001:db8::1]:8083/lobby/ws", "ws://[2001:db8::1]:8081/app/game"],
+        ["ws://localhost:8081/app/game", "ws://127.0.0.1:8083/lobby/ws", "ws://localhost:8081/app/game"],
+        ["ws://app.example:8081/app/game", "ws://lobby.example:8083/lobby/ws", "ws://app.example:8081/app/game"],
+        ["not a url", "ws://lobby.example:8083/lobby/ws", "not a url"],
+        ["ws://localhost:8081/app/game", "not a url", "ws://localhost:8081/app/game"],
+    ];
+    for (const [gameUrl, lobbyUrl, expected] of cases) {
+        assert.equal(Boundary.reachableUrl(gameUrl, lobbyUrl), expected);
+    }
+});
+
 test("LOGOUT_SUCCESS clears the session and returns to the start screen", () => {
     const { boundary, calls } = makeBoundary();
     let appClosed = false;
