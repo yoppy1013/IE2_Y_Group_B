@@ -2,6 +2,7 @@ package jp.ac.shibaura_it.clientmanagement.communication;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
 import jp.ac.shibaura_it.clientmanagement.control.AccountControl;
 import jp.ac.shibaura_it.clientmanagement.control.DisconnectControl;
 import jp.ac.shibaura_it.clientmanagement.control.RoomControl;
@@ -24,6 +25,7 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
@@ -61,6 +63,9 @@ class ClientManagementCommunicationWebSocketTest {
     @EnableAutoConfiguration
     @EnableWebSocket
     static class TestApp {
+        /** App の URL のポート。ふだんは閉じている。App が必要なテストだけ、このポートで偽の App を立てる */
+        static volatile int app_port;
+
         @Bean
         LoginUserList loginUserList() {
             return new LoginUserList();
@@ -70,7 +75,8 @@ class ClientManagementCommunicationWebSocketTest {
         RecordingCommunication clientManagementCommunication(LoginUserList login_user_list) throws IOException {
             // App につながらない URL（空いているポートを探して、すぐ閉じたもの）
             try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
-                return new RecordingCommunication("http://127.0.0.1:" + socket.getLocalPort() + "/app", login_user_list);
+                app_port = socket.getLocalPort();
+                return new RecordingCommunication("http://127.0.0.1:" + app_port + "/app", login_user_list);
             }
         }
     }
@@ -398,7 +404,7 @@ class ClientManagementCommunicationWebSocketTest {
     }
 
     @Test
-    @DisplayName("START_GAME_ルームがゲーム中ならホストにもメンバーにも何も届かない")
+    @DisplayName("START_GAME_ルームがゲーム中でAppにゲームがあればホストにもメンバーにも何も届かない")
     void startGameWhileInGameSendsNothing() throws Exception {
         useRealControls();
         TestClient host = loginClient("startGh");
@@ -408,10 +414,28 @@ class ClientManagementCommunicationWebSocketTest {
         // ホストが開始ボタンを2回押したときの、2回目と同じ状態にする
         room_list.findByPassword(password).setState(RoomState.IN_GAME);
 
-        host.send("{\"type\":\"START_GAME\"}");
-        assertNothingArrived(host);
-        member.send("{\"type\":\"START_GAME\"}");
-        assertNothingArrived(member, host);
+        // ホストが押すと CM は App にゲームの有無を確かめるので、ゲームがある（200）と答える App を立てる
+        BlockingQueue<String> app_requests = new LinkedBlockingQueue<>();
+        HttpServer fake_app = HttpServer.create(
+                new InetSocketAddress(InetAddress.getLoopbackAddress(), TestApp.app_port), 0);
+        fake_app.createContext("/app/api/games", exchange -> {
+            app_requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
+            byte[] body = "{\"state\":\"PLAYING\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders("GET".equals(exchange.getRequestMethod()) ? 200 : 500, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        fake_app.start();
+        try {
+            host.send("{\"type\":\"START_GAME\"}");
+            assertNothingArrived(host);
+            member.send("{\"type\":\"START_GAME\"}");
+            assertNothingArrived(member, host);
+        } finally {
+            fake_app.stop(0);
+        }
+        assertEquals(List.of("GET /app/api/games/" + password), new ArrayList<>(app_requests));
+        assertTrue(room_list.findByPassword(password).isInGame());
     }
 
     @Test

@@ -37,8 +37,11 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.net.ConnectException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -157,6 +160,13 @@ public class ClientManagementCommunication extends TextWebSocketHandler
 
     /** App への REST 要求のタイムアウト */
     private static final Duration REST_TIMEOUT = Duration.ofSeconds(5);
+
+    /** App のゲームの受け口（GameApiController）のパス */
+    private static final String GAME_API_PATH = "/api/games";
+
+    /** ゲーム中のルームで開始を押したが、App のゲームの有無を確かめられなかったときに送る文 */
+    static final String GAME_STATE_UNKNOWN_MESSAGE =
+            "ゲームの状態を確認できませんでした。少し待ってから、もう一度お試しください。";
 
     /** 1つのセッションへの送信にかけてよい時間（ミリ秒）。超えたらそのセッションを閉じる */
     private static final int SEND_TIME_LIMIT_MILLIS = 10_000;
@@ -531,15 +541,34 @@ public class ClientManagementCommunication extends TextWebSocketHandler
      * <ul>
      *   <li>開始できたとき（SUCCESS）と、App で始められなかったとき（{@link RoomControl#START_FAILED}）：
      *       RoomControl が GAME_STARTED・GAME_START_FAILED を送る。ここでも送ると二重になる。</li>
-     *   <li>ルームがゲーム中のとき（IN_GAME。NOT_HOST でも同じ）：ホストが開始ボタンを2回押すと、2回目が IN_GAME になる。
-     *       ここで送ると、始まっているゲームの画面にエラーが出てしまう。</li>
+     *   <li>ホスト以外が押したが、ルームがゲーム中のとき（NOT_HOST）：始まっているゲームの画面にエラーが出ないように、送らない。</li>
      * </ul>
+     * ホストが押したがルームがゲーム中のとき（IN_GAME）は、App にそのゲームがあるかを確かめる
+     * （App が落ちたり、ゲームの終了の知らせが届かなかったりすると、ルームがゲーム中のまま残るため）。
+     * <ul>
+     *   <li>ゲームがある：ホストが開始ボタンを2回押したときの2回目なので、何も送らない
+     *       （送ると、始まっているゲームの画面にエラーが出てしまう）。</li>
+     *   <li>ゲームが無い：ルームを待機中に戻し、開始をもう一度だけ試す。その結果は、ふつうに開始したときと同じに扱う。
+     *       もう一度ゲーム中になっていたら（ほかの要求が先に開始したなど）、確かめ直さずに終わる。</li>
+     *   <li>分からない（App の応答が無い、エラーを返した など）：ルームはそのままにし、本人だけに {@link #START_FAILED}
+     *       （result は IN_GAME）を送る。</li>
+     * </ul>
+     * App への確認はルームのロックを持たずに行う。確かめている間に、本人がルームから外れたり、ルームが解散されたり、
+     * ルームがゲーム中でなくなったりしていたら、何もしない。
      */
     protected void onStartGame(LoginUser loginUser) {
         if (roomControl == null) {
             return;
         }
-        String result = roomControl.startGame(loginUser);
+        handleStartResult(loginUser, roomControl.startGame(loginUser), true);
+    }
+
+    /**
+     * RoomControl.startGame の結果に応じて、本人に知らせる。
+     *
+     * @param check_app IN_GAME のときに App のゲームの有無を確かめるか（開始し直したあとは確かめない）
+     */
+    private void handleStartResult(LoginUser loginUser, String result, boolean check_app) {
         switch (result) {
             case RoomControl.NOT_ENOUGH_MEMBERS ->
                     sendStartFailed(loginUser, result, "4人そろっていないため、ゲームを開始できません。");
@@ -551,9 +580,115 @@ public class ClientManagementCommunication extends TextWebSocketHandler
                     sendStartFailed(loginUser, result, "ゲームを開始できるのはホストだけです。");
                 }
             }
-            case RoomControl.IN_GAME ->
+            case RoomControl.IN_GAME -> {
+                if (check_app) {
+                    restartIfGameMissing(loginUser);
+                } else {
                     LOG.info("ゲーム中のため、開始の要求を無視しました（{}）：{}", loginUser.getUserName(), result);
+                }
+            }
             default -> { } // SUCCESS・START_FAILED：RoomControl が送信済み
+        }
+    }
+
+    /**
+     * ゲーム中のルームのホストが開始を押したとき、App にそのゲームがあるかを確かめ、無ければ待機中に戻して開始し直す。
+     * 動きは {@link #onStartGame} の説明のとおり。
+     */
+    private void restartIfGameMissing(LoginUser host) {
+        Room room = host.getCurrentRoom();
+        if (room == null) {
+            return;
+        }
+        // ルームのロックを持たずに確かめる（待っている間も、ほかの人が退出などをできるように）
+        AppGameStatus status = checkGameOnApp(room.getPassword());
+        if (status == AppGameStatus.EXISTS) {
+            LOG.info("ゲーム中のため、開始の要求を無視しました（{}）", host.getUserName());
+            return;
+        }
+        if (status == AppGameStatus.UNKNOWN) {
+            if (host.getCurrentRoom() == room) {
+                sendStartFailed(host, RoomControl.IN_GAME, GAME_STATE_UNKNOWN_MESSAGE);
+            }
+            return;
+        }
+        synchronized (room) {
+            if (host.getCurrentRoom() != room || !room.isHost(host) || !room.isInGame()
+                    || roomControl.getRoomList() == null
+                    || roomControl.getRoomList().findByPassword(room.getPassword()) != room) {
+                LOG.info("確かめている間にルームが変わったため、開始し直しませんでした（{}）", host.getUserName());
+                return;
+            }
+            LOG.warn("App にゲームが無いため、ゲーム中のまま残っていたルームを待機中に戻して、開始し直します（{}）",
+                    host.getUserName());
+            roomControl.returnToWaiting(room);
+        }
+        handleStartResult(host, roomControl.startGame(host), false);
+    }
+
+    /** App にゲームがあるかを確かめた結果 */
+    private enum AppGameStatus {
+        /** ゲームがある（App が 200 を返した） */
+        EXISTS,
+        /** ゲームは無い（App が 404 を返した、または接続を断られた） */
+        ABSENT,
+        /** 分からない（時間内に応答が無い、ほかの状態コード、URL が未設定・正しくない、中断された） */
+        UNKNOWN
+    }
+
+    /**
+     * App に、そのルームのゲームがあるかを GET で確かめる（App 側の受け口は GameApiController の
+     * GET /api/games/{roomCode}。ゲームがあれば 200、無ければ 404）。
+     * URL の組み立て・時間の上限・ログは {@link #sendRequest} に合わせている。
+     *
+     * @param room_code 合言葉
+     */
+    private AppGameStatus checkGameOnApp(String room_code) {
+        // 合言葉は数字だけだが、URL の区切りの文字が入っても別のパスにならないようにエンコードする
+        String endpoint = GAME_API_PATH + "/"
+                + URLEncoder.encode(room_code, StandardCharsets.UTF_8).replace("+", "%20");
+        if (app_server_url == null) {
+            LOG.warn("App の URL が設定されていないため、ゲームの有無を確かめられません（{}）", endpoint);
+            return AppGameStatus.UNKNOWN;
+        }
+        URI uri;
+        HttpRequest request;
+        try {
+            uri = URI.create(joinUrl(app_server_url, endpoint));
+            request = HttpRequest.newBuilder(uri)
+                    .timeout(REST_TIMEOUT)
+                    .GET()
+                    .build();
+        } catch (IllegalArgumentException e) {
+            LOG.warn("App の URL が正しくありません：{} + {}", app_server_url, endpoint);
+            return AppGameStatus.UNKNOWN;
+        }
+        LOG.info("App へ確認：GET {}", uri);
+        try {
+            HttpResponse<String> response = http_client.send(request,
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int status = response.statusCode();
+            LOG.info("App から応答：{} {}", status, maskForLog(response.body()));
+            return switch (status) {
+                case 200 -> AppGameStatus.EXISTS;
+                case 404 -> AppGameStatus.ABSENT;
+                default -> AppGameStatus.UNKNOWN;
+            };
+        } catch (HttpConnectTimeoutException e) {
+            // 接続の時間切れは、App が動いているかどうか分からない（ConnectException より先に受ける）
+            LOG.warn("App への接続が時間内に終わりませんでした（{}）：{}", uri, e.toString());
+            return AppGameStatus.UNKNOWN;
+        } catch (ConnectException e) {
+            // 接続を断られた：App が動いていないので、ゲームも無い
+            LOG.warn("App に接続できませんでした（{}）：{}", uri, e.toString());
+            return AppGameStatus.ABSENT;
+        } catch (IOException e) {
+            LOG.warn("App のゲームの有無を確かめられませんでした（{}）：{}", uri, e.toString());
+            return AppGameStatus.UNKNOWN;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            LOG.warn("App への確認が中断されました（{}）", uri);
+            return AppGameStatus.UNKNOWN;
         }
     }
 
