@@ -445,15 +445,18 @@ public final class GameControl {
             default -> 0;
         };
         List<Card> rest = new ArrayList<>(takes ? game.getField().getDiscardCard() : player.getHand());
-        if (count == 0 || rest.size() < count) {
+        // 補うのは「足りない」ときだけ。選び過ぎや、手札・捨て札にないカードは、自動で直さずに空を返す
+        if (count == 0 || chosen.size() > count || rest.size() < count) {
             return List.of();
         }
         List<Card> ordered = new ArrayList<>();
         for (Card c : chosen) {
-            if (rest.remove(c)) {
-                ordered.add(c);
+            if (!rest.remove(c)) {
+                return List.of();
             }
+            ordered.add(c);
         }
+
         boolean revolution = game.isRevolution();
         rest.sort((x, y) -> (takes ? -1 : 1) * Integer.compare(
                 JudgeControl.effectiveStrength(x, revolution), JudgeControl.effectiveStrength(y, revolution)));
