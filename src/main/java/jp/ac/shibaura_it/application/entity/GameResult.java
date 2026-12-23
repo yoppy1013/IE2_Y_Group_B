@@ -14,7 +14,6 @@ import java.util.Map;
  * 1ゲーム分の結果（クラス図 GameResult）。
  *
  * results : ユーザ名 → 身分（上がった順に並ぶ）
- * roles   : ユーザ名 → 役職（A〜D。クライアント管理サーバが DB の game_results.role に保存する）
  */
 public class GameResult {
 
@@ -32,22 +31,10 @@ public class GameResult {
         this.game_count = game_count;
     }
 
-    /** プレイヤーの身分と役職を記録する */
+    /** プレイヤーの身分を記録する */
     public void addResult(Player player, Rank rank) {
         results.put(player.getUserName(), rank);
-        if (player.getRole() != null) {
-            roles.put(player.getUserName(), player.getRole());
-        }
-    }
-
-    /**
-     * ユーザの役職を返す。
-     *
-     * @param user_id ユーザ名
-     * @return 役職（記録がなければ null）
-     */
-    public String getRole(String user_id) {
-        return roles.get(user_id);
+        roles.put(player.getUserName(), player.getRole());
     }
 
     /**
@@ -60,11 +47,14 @@ public class GameResult {
         return results.get(user_id);
     }
 
+    public String getRole(String user_id) {
+        return roles.get(user_id);
+    }
+
     /**
      * 保存・送信用の JSON 文字列にする。
      * 例: {"roomCode":"123456","gameCount":1,"finishedAt":"2026-12-16 15:00:00",
-     *      "results":[{"userName":"taro","rank":"DAIHUGO","order":1,"role":"A"}, ...]}
-     * 役職が決まっていないプレイヤーの行には role を入れない。
+     *      "results":[{"userName":"taro","rank":"DAIHUGO","order":1}, ...]}
      */
     public String toRecord() {
         JsonObject json = new JsonObject();
@@ -78,9 +68,8 @@ public class GameResult {
             row.addProperty("userName", e.getKey());
             row.addProperty("rank", e.getValue().name());
             row.addProperty("order", e.getValue().ordinal() + 1);
-            String role = roles.get(e.getKey());
-            if (role != null) {
-                row.addProperty("role", role);
+            if (roles.get(e.getKey()) != null) {
+                row.addProperty("role", roles.get(e.getKey()));
             }
             array.add(row);
         }

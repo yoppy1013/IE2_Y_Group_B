@@ -49,4 +49,16 @@ class GameResultTest {
         assertFalse(row.has("role"));
         assertNull(result.getRole("taro"));
     }
+
+    @Test
+    void roleIsCapturedWhenResultIsAdded() {
+        GameResult result = new GameResult("123456", 1);
+        Player player = player("taro", "D");
+        result.addResult(player, Rank.DAIHUGO);
+        player.setRole("A");
+
+        assertEquals("D", result.getRole("taro"));
+        assertEquals("D", JsonParser.parseString(result.toRecord()).getAsJsonObject()
+                .getAsJsonArray("results").get(0).getAsJsonObject().get("role").getAsString());
+    }
 }

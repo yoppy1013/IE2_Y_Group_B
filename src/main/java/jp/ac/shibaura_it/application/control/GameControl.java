@@ -344,7 +344,7 @@ public final class GameControl {
     public synchronized void handleAbilityAction(Player player, String action) {
         String error = checkTurn(player);
         if (error == null && !judge_control.canUseAbility(player)) {
-            error = "このフェーズではもう能力を使えません";
+            error = "能力を使用済みです！！！！！";
         }
         if (error != null) {
             sendError(player, error);
@@ -714,6 +714,7 @@ public final class GameControl {
         json.addProperty("myName", me.getUserName());
         json.addProperty("myRole", me.getRole());
         json.addProperty("myRoleDescription", RoleControl.describe(me.getRole()));
+        json.addProperty("myRoleDCount", "D".equals(me.getRole()) ? effect_control.getRoleDExchangeCount(me) : 0);
         json.add("myHand", toJson(me.getHand()));
 
         JsonArray players = new JsonArray();
