@@ -367,4 +367,77 @@ class GameControlTest {
         assertEquals(next_count + 1, next.getHandCount());
         assertSame(next, gc.getCurrentPlayer());
     }
+    // ---- 発動した能力は、そのあと時間切れになっても取り消されない ----
+
+    /** 1人目にカードを1枚出させ、場にカードがある状態で role の人の手番にする */
+    private Player turnOfRole(String role) {
+        joinAll();
+        Player first = gc.getCurrentPlayer();
+        Card plain = first.getHand().stream()
+                .filter(c -> !c.isJoker() && !List.of(7, 8, 10).contains(c.getNumber())).findFirst().orElseThrow();
+        assertTrue(gc.handlePlay(first, List.of(plain)));
+        Player cur = gc.getCurrentPlayer();
+        cur.setRole(role);
+        return cur;
+    }
+
+    private static String ability(String target, List<Card> cards) {
+        JsonObject action = new JsonObject();
+        action.addProperty("type", "ABILITY");
+        action.addProperty("target", target);
+        JsonArray array = new JsonArray();
+        cards.forEach(c -> array.add(c.toCode()));
+        action.add("cards", array);
+        return action.toString();
+    }
+
+    /** cur が能力を発動したあと時間切れになっても、手札が発動直後のままで、使用済みのままであることを確かめる */
+    private void assertAbilityKeptAfterTimeout(Player cur, String target, List<Card> cards) {
+        gc.handleAbilityAction(cur, ability(target, cards));
+        assertTrue(cur.isAbilityUsed());
+        List<Card> after_ability = List.copyOf(cur.getHand());
+
+        gc.getTimeControl().onTimeout();
+
+        assertTrue(gc.getGame().getPhase().hasPassed(cur)); // 場にカードがあるのでパスになる
+        assertTrue(cur.isAbilityUsed());
+        assertEquals(after_ability, cur.getHand());
+        List<String> shown = new ArrayList<>();
+        last(comms.get(cur.getUserName()), "STATE").getAsJsonArray("myHand").forEach(e -> shown.add(e.getAsString()));
+        assertEquals(after_ability.stream().map(Card::toCode).toList(), shown); // 画面に送る手札も同じ
+    }
+
+    @Test
+    void 役職A_交換したあと時間切れになっても_交換は取り消されない() {
+        Player cur = turnOfRole("A");
+        Player target = gc.getGame().getPlayers().get(3);
+        Card given = cur.getWeakestCard();
+        assertAbilityKeptAfterTimeout(cur, target.getUserName(), List.of(given));
+        assertFalse(cur.getHand().contains(given));
+        assertTrue(target.getHand().contains(given));
+    }
+
+    @Test
+    void 役職B_捨て札をもらったあと時間切れになっても_手札に残る() {
+        Player cur = turnOfRole("B");
+        int before = cur.getHandCount();
+        gc.getGame().getField().discard(List.of(Card.joker()));
+        assertAbilityKeptAfterTimeout(cur, null, List.of(Card.joker()));
+        assertEquals(before + 1, cur.getHandCount());
+    }
+
+    @Test
+    void 役職C_カードを強くしたあと時間切れになっても_元に戻らない() {
+        Player cur = turnOfRole("C");
+        List<Card> before = List.copyOf(cur.getHand());
+        assertAbilityKeptAfterTimeout(cur, null, List.of());
+        assertFalse(before.equals(cur.getHand()));
+    }
+
+    @Test
+    void 役職D_発動したあと時間切れになっても_手札は発動直後のまま() {
+        Player cur = turnOfRole("D");
+        assertAbilityKeptAfterTimeout(cur, null, List.copyOf(cur.getHand().subList(0, cur.getHandCount() / 2)));
+    }
+
 }

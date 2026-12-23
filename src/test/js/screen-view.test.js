@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { Boundary } = require("../../main/resources/client/static/js/boundary.js");
 
 class Element {
     constructor(tagName = "div") {
@@ -76,7 +77,7 @@ function state(overrides = {}) {
             { userName: "alice", turnOrder: 1, handCount: 3 },
             { userName: "bob", turnOrder: 2, handCount: 2 }
         ],
-        field: { cards: [], discard: ["H5", "D7"] },
+        field: { cards: ["H4"], discard: ["H5", "D7"] },
         ...overrides
     };
 }
@@ -86,7 +87,7 @@ test("pass is enabled only on the player's turn when the field has cards", () =>
     const pass = document.getElementById("pass-button");
     view.reset("alice");
     assert.equal(pass.disabled, true);
-    view.renderState(state());
+    view.renderState(state({ field: { cards: [], discard: [] } }));
     assert.equal(pass.disabled, true);
     view.renderState(state({ field: { cards: ["S3"] } }));
     assert.equal(pass.disabled, false);
@@ -117,7 +118,377 @@ test("duplicate hand cards are independent accessible buttons and preserve multi
     assert.deepEqual(Array.from(view.selectedCodes()), []);
 });
 
-test("role B chooses exactly one discard independently of hand and sends it through the ability button", () => {
+/** 画面で選ばれた見た目になっているカードのコード */
+function pressedCodes(document, box_id) {
+    return document.getElementById(box_id).children
+        .filter(card => card.attributes["aria-pressed"] === "true")
+        .map(card => card.dataset.code);
+}
+
+function players(alice = {}) {
+    return [
+        { userName: "alice", turnOrder: 1, handCount: 3, ...alice },
+        { userName: "bob", turnOrder: 2, handCount: 2 }
+    ];
+}
+
+/** main.js と本物の Boundary をつないだゲーム画面。sent に、サーバへ送ったメッセージが入る */
+function loadBattle() {
+    const fixture = loadView();
+    const { document, context } = fixture;
+    const sent = [];
+    context.Boundary = class extends Boundary {
+        start() {
+            this.user_name = "alice";
+            this.app_communication = {
+                isOpen: () => true,
+                sendMessage: message => sent.push(JSON.parse(JSON.stringify(message))),
+                close() {}
+            };
+            this.showScreen("battle", { userName: "alice" });
+        }
+    };
+    context.ClientCommunication = class {};
+    context.LOBBY_URL = "ws://localhost";
+    context.console = console;
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
+    const boundary = vm.runInContext("boundary", context);
+    const element = id => document.getElementById(id);
+    return {
+        ...fixture, boundary, sent, element,
+        receiveState: overrides => boundary.receiveFromApp({ type: "STATE", ...state(overrides) }),
+        receiveError: message => boundary.receiveFromApp({ type: "ERROR", message }),
+        receiveNotice: message => boundary.receiveFromApp({ type: "NOTICE", message, private: false }),
+        /** ブラウザと同じように、押せないボタンは押しても何も起きない */
+        press: id => { if (!element(id).disabled) element(id).click(); },
+        clickHand: index => element("my-hand").children[index].click(),
+        clickDiscard: index => element("discard-cards").children[index].click(),
+        logs: () => element("battle-log").children.map(line => line.textContent),
+        /** 「出す／決定」「パス」「能力」の順に、文字と押せるかどうか */
+        buttons: () => ["play-button", "pass-button", "ability-button"]
+            .map(id => [element(id).textContent, !element(id).disabled])
+    };
+}
+
+const TIMED_OUT = "選んでいる途中で時間切れになったため、能力は発動していません";
+const NORMAL_BUTTONS = [["出す", true], ["", true], ["能力を発動", true]];
+
+function assertNothingSelected(battle) {
+    assert.deepEqual(pressedCodes(battle.document, "my-hand"), []);
+    assert.deepEqual(pressedCodes(battle.document, "discard-cards"), []);
+    assert.deepEqual(Array.from(battle.battle_view.selectedCodes()), []);
+    assert.equal(battle.battle_view.discard_index, null);
+    assert.equal(battle.battle_view.target_name, null);
+    assert.equal(battle.element("seat-left").attributes["aria-pressed"], "false");
+}
+
+test("the ability button is enabled only on my turn while the ability is still available", () => {
+    const { battle_view: view, document } = loadView();
+    const cases = [
+        ["my turn, ability not used", {}, false],
+        ["another player's turn", { currentPlayer: "bob" }, true],
+        ["choosing cards to hand over", { select: { type: "SEVEN_PASS", count: 1, message: "1枚選んでください" } }, true],
+        ["ability already used", { players: players({ abilityUsed: true }) }, true],
+        ["already finished", { players: players({ finished: true }) }, true],
+        ["my turn again", {}, false],
+    ];
+    for (const [name, overrides, disabled] of cases) {
+        view.renderState(state(overrides));
+        assert.equal(document.getElementById("ability-button").disabled, disabled, name);
+    }
+});
+
+test("hand cards can still be selected during another player's turn", () => {
+    const { battle_view: view, document } = loadView();
+    view.renderState(state({ currentPlayer: "bob" }));
+    document.getElementById("my-hand").children[2].click();
+    assert.deepEqual(Array.from(view.selectedCodes()), ["S3"]);
+    assert.deepEqual(pressedCodes(document, "my-hand"), ["S3"]);
+});
+
+test("a refused operation appears at the top and stays in the battle log as a private line", () => {
+    const battle = loadBattle();
+    battle.receiveState();
+    battle.receiveError("bob はすでに上がっています");
+    battle.receiveNotice("alice の持ち時間が切れました");
+    battle.receiveNotice("alice がパスしました");
+
+    assert.equal(battle.element("notice").textContent, "bob はすでに上がっています");
+    assert.equal(battle.element("notice").hidden, false);
+    assert.deepEqual(battle.element("battle-log").children.map(line => [line.textContent, line.className]), [
+        ["bob はすでに上がっています", "log-line private"],
+        ["alice の持ち時間が切れました", "log-line"],
+        ["alice がパスしました", "log-line"],
+    ]);
+});
+
+test("hand changes keep the selection of the cards that remain", () => {
+    const cases = [
+        // [説明, 変わる前の手札, 選ぶ位置, 変わったあとの手札, 残る選択（位置）]
+        ["H8 arrives while H4 is selected", ["H4", "D9"], [0], ["H4", "H8", "D9"], [0]],
+        ["S3 arrives and shifts H4", ["H4", "D9"], [0], ["S3", "H4", "D9"], [1]],
+        ["H4 is handed over while H4 and D9 are selected", ["H4", "C6", "D9"], [0, 2], ["C6", "D9"], [1]],
+        ["one JK becomes two", ["S3", "JK"], [1], ["S3", "JK", "JK"], [1]],
+        ["two JK become one", ["S3", "JK", "JK"], [1, 2], ["S3", "JK"], [1]],
+        ["one of two JK is played", ["S3", "JK", "JK"], [1], ["S3", "JK"], []],
+        ["an unchanged hand keeps the exact JK", ["S3", "JK", "JK"], [2], ["S3", "JK", "JK"], [2]],
+    ];
+    for (const [name, before, selected, after, expected] of cases) {
+        const { battle_view: view, document } = loadView();
+        view.renderState(state({ currentPlayer: "bob", myHand: before }));
+        selected.forEach(index => document.getElementById("my-hand").children[index].click());
+
+        view.renderState(state({ currentPlayer: "bob", myHand: after }));
+
+        const expected_codes = expected.map(index => after[index]);
+        assert.deepEqual(Array.from(view.selected_indices), expected, name);
+        assert.deepEqual(Array.from(view.selectedCodes()), expected_codes, name);
+        assert.deepEqual(pressedCodes(document, "my-hand"), expected_codes, name);
+    }
+});
+
+test("a carried over card can be deselected at its new position", () => {
+    const { battle_view: view, document } = loadView();
+    view.renderState(state({ myHand: ["H4", "D9"] }));
+    document.getElementById("my-hand").children[0].click();
+    view.renderState(state({ myHand: ["S3", "H4", "D9"] }));
+    document.getElementById("my-hand").children[1].click();
+    assert.deepEqual(Array.from(view.selectedCodes()), []);
+    assert.deepEqual(pressedCodes(document, "my-hand"), []);
+});
+
+test("the discard selection follows its card and is cleared when the field is cleared", () => {
+    const { battle_view: view, document } = loadView();
+    const show = discard => view.renderState(state({ myRole: "B", field: { cards: [], discard } }));
+    show(["H5", "D7"]);
+    document.getElementById("discard-cards").children[1].click();
+
+    show(["H5", "D7", "S9"]);
+    assert.deepEqual(Array.from(view.abilityCards()), ["D7"]);
+    assert.deepEqual(pressedCodes(document, "discard-cards"), ["D7"]);
+
+    show(["C3", "H5", "D7", "S9"]);
+    assert.equal(view.discard_index, 2);
+    assert.deepEqual(Array.from(view.abilityCards()), ["D7"]);
+
+    show([]);
+    assert.equal(view.discard_index, null);
+    show(["D7"]);
+    assert.deepEqual(Array.from(view.abilityCards()), []);
+});
+
+test("role A presses the ability, chooses a card and an opponent, and decides once", () => {
+    const battle = loadBattle();
+    const hand = ["H4", "D9"];
+    battle.receiveState({ myHand: hand });
+    battle.press("ability-button");
+    assert.deepEqual(battle.sent, []);
+    assert.deepEqual(battle.buttons(), [["決定", false], ["", false], ["能力をやめる", true]]);
+    assert.equal(battle.element("battle-status").textContent, "能力の選択中です（まだ発動していません）");
+    assert.equal(battle.element("battle-sub-status").textContent,
+        "渡すカードを1枚と、交換する相手の席を選んで「決定」を押してください　残り 30 秒");
+
+    battle.clickHand(0);
+    assert.equal(battle.element("play-button").disabled, true);
+    battle.element("seat-left").click();
+    assert.equal(battle.element("play-button").disabled, false);
+    battle.clickHand(1);
+    assert.equal(battle.element("play-button").disabled, true, "2枚では決定できない");
+    battle.clickHand(1);
+
+    battle.press("play-button");
+    assert.deepEqual(battle.sent, [{ type: "ABILITY", target: "bob", cards: ["H4"] }]);
+    assert.deepEqual(battle.buttons(), [["決定", false], ["", false], ["能力をやめる", false]]);
+    // 返事が届くまでは、押しても送らず、やめることもできない
+    battle.element("play-button").click();
+    battle.element("ability-button").click();
+    assert.equal(battle.sent.length, 1);
+    assert.equal(battle.battle_view.is_choosing_ability, true);
+
+    battle.receiveState({ myHand: ["D9", "S2"], players: players({ abilityUsed: true }) });
+    assert.deepEqual(battle.buttons(), [["出す", true], ["", true], ["能力を発動", false]]);
+    assert.equal(battle.element("battle-status").textContent, "あなたの番です");
+    assertNothingSelected(battle);
+    assert.deepEqual(battle.logs(), []);
+});
+
+test("cards and an opponent chosen before pressing the ability are used as they are", () => {
+    const battle = loadBattle();
+    battle.receiveState({ currentPlayer: "bob", myHand: ["H4", "D9"] });
+    battle.clickHand(0);
+    battle.element("seat-left").click();
+    battle.receiveState({ myHand: ["H4", "H8", "D9"] });
+    battle.press("ability-button");
+    battle.press("play-button");
+    assert.deepEqual(battle.sent, [{ type: "ABILITY", target: "bob", cards: ["H4"] }]);
+});
+
+test("role B presses the ability, chooses one discard, and decides", () => {
+    const battle = loadBattle();
+    battle.receiveState({ myRole: "B" });
+    battle.press("ability-button");
+    assert.match(battle.element("battle-sub-status").textContent, /^手札に加える捨て札を1枚選んで「決定」/);
+    battle.clickHand(0);
+    assert.equal(battle.element("play-button").disabled, true, "手札を選んでも決定できない");
+    battle.clickDiscard(1);
+    battle.press("play-button");
+    assert.deepEqual(battle.sent, [{ type: "ABILITY", cards: ["D7"] }]);
+});
+
+test("role B without any discard is told that the ability cannot be used", () => {
+    const battle = loadBattle();
+    battle.receiveState({ myRole: "B", field: { cards: ["S5"], discard: [] } });
+    battle.press("ability-button");
+    const text = "捨て札がないため、能力を使えません";
+    assert.deepEqual(battle.sent, []);
+    assert.deepEqual(battle.buttons(), NORMAL_BUTTONS);
+    assert.equal(battle.element("notice").textContent, text);
+    assert.deepEqual(battle.element("battle-log").children.map(line => [line.textContent, line.className]),
+        [[text, "log-line private"]]);
+});
+
+test("role C, and role D without a count, send the ability at once", () => {
+    for (const overrides of [{ myRole: "C" }, { myRole: "D" }, { myRole: "D", myRoleDCount: 0 }]) {
+        const battle = loadBattle();
+        battle.receiveState(overrides);
+        battle.press("ability-button");
+        assert.deepEqual(battle.sent, [{ type: "ABILITY", cards: [] }]);
+        assert.equal(battle.battle_view.is_choosing_ability, false);
+    }
+});
+
+test("role D decides only with the exact number of cards", () => {
+    const battle = loadBattle();
+    battle.receiveState({ myRole: "D", myRoleDCount: 2 });
+    battle.press("ability-button");
+    assert.match(battle.element("battle-sub-status").textContent, /^交換に出すカードを 2 枚選んで「決定」/);
+    const enabled = [0, 1, 2].map(index => {
+        battle.clickHand(index);
+        return !battle.element("play-button").disabled;
+    });
+    assert.deepEqual(enabled, [false, true, false]);
+    battle.clickHand(1);
+    battle.press("play-button");
+    assert.deepEqual(battle.sent, [{ type: "ABILITY", cards: ["JK", "S3"] }]);
+});
+
+test("quitting the ability sends nothing, clears the selection, and returns to the same turn", () => {
+    const battle = loadBattle();
+    battle.receiveState();
+    battle.press("ability-button");
+    battle.clickHand(2);
+    battle.element("seat-left").click();
+    battle.press("ability-button");
+    assert.deepEqual(battle.sent, []);
+    assert.deepEqual(battle.buttons(), NORMAL_BUTTONS);
+    assert.equal(battle.element("battle-status").textContent, "あなたの番です");
+    assert.equal(battle.element("battle-sub-status").textContent, "残り 30 秒");
+    assertNothingSelected(battle);
+    assert.deepEqual(battle.logs(), []);
+});
+
+test("after an ERROR the player can choose again, but a private NOTICE does not allow resending", () => {
+    const battle = loadBattle();
+    battle.receiveState();
+    battle.press("ability-button");
+    battle.clickHand(2);
+    battle.element("seat-left").click();
+    battle.press("play-button");
+    battle.boundary.receiveFromApp({ type: "NOTICE", message: "お知らせ", private: true });
+    assert.equal(battle.element("play-button").disabled, true);
+
+    battle.receiveError("bob はすでに上がっています");
+    assert.deepEqual(battle.buttons(), [["決定", true], ["", false], ["能力をやめる", true]]);
+    assert.deepEqual(pressedCodes(battle.document, "my-hand"), ["S3"]);
+    battle.clickHand(2);
+    battle.clickHand(0);
+    battle.press("play-button");
+    assert.deepEqual(battle.sent.map(message => message.cards), [["S3"], ["JK"]]);
+});
+
+test("a timeout while choosing ends the choice and leaves a private line in the battle log", () => {
+    const eight = { myHand: ["D8", "S9", "HK"], field: { cards: [], discard: [] } };
+    const cases = [
+        // [説明, 選択中の STATE, 時間切れのあとの STATE, 「能力を発動」が押せるか]
+        ["pass", {}, { currentPlayer: "bob" }, false],
+        ["the weakest 8 is played and my turn continues", eight, { ...eight, myHand: ["S9", "HK"] }, true],
+        ["the weakest 7 is played and a card must be chosen", { myHand: ["D7", "S9"] },
+            { myHand: ["S9"], select: { type: "SEVEN_PASS", count: 1, message: "1枚選んでください" } }, false],
+        ["the pass clears the field and I become the parent", { field: { cards: ["S5"], discard: [] } },
+            { field: { cards: [], discard: [] } }, true],
+    ];
+    for (const [name, before, after, can_use] of cases) {
+        const battle = loadBattle();
+        battle.receiveState(before);
+        battle.press("ability-button");
+        battle.clickHand(1);
+        battle.element("seat-left").click();
+        battle.receiveNotice("alice の持ち時間が切れました");
+        battle.receiveState(after);
+
+        assert.deepEqual(battle.logs(), ["alice の持ち時間が切れました", TIMED_OUT], name);
+        assert.equal(battle.element("battle-log").children[1].className, "log-line private", name);
+        assert.equal(battle.battle_view.is_choosing_ability, false, name);
+        assert.equal(battle.element("ability-button").textContent, "能力を発動", name);
+        assert.equal(battle.element("ability-button").disabled, !can_use, name);
+        assertNothingSelected(battle);
+        assert.deepEqual(battle.sent, [], name);
+    }
+});
+
+test("leaving the battle screen or starting the next game ends the choice without a log line", () => {
+    const battle = loadBattle();
+    battle.receiveState();
+    battle.press("ability-button");
+    battle.clickHand(0);
+    battle.boundary.showScreen("result", {});
+    assert.equal(battle.battle_view.is_choosing_ability, false);
+    assert.deepEqual(battle.logs(), []);
+
+    battle.receiveState();
+    assert.deepEqual(battle.buttons(), NORMAL_BUTTONS);
+    assertNothingSelected(battle);
+    assert.deepEqual(battle.logs(), []);
+});
+
+test("starting or quitting the ability choice does not extend the remaining time", () => {
+    const battle = loadBattle();
+    const remaining = () => Number(battle.element("battle-sub-status").textContent.match(/残り (\d+) 秒$/)[1]);
+    battle.receiveState();
+    battle.tick(12000);
+    assert.equal(remaining(), 18);
+    battle.press("ability-button");
+    assert.equal(remaining(), 18);
+    battle.tick(3000);
+    assert.equal(remaining(), 15);
+    battle.press("ability-button");
+    assert.equal(remaining(), 15);
+    assert.equal(battle.intervals.size, 1);
+    battle.tick(20000);
+    battle.press("ability-button");
+    assert.equal(remaining(), 0);
+    assert.equal(battle.intervals.size, 0);
+});
+
+test("playing cards and handing over selected cards work as before", () => {
+    const battle = loadBattle();
+    battle.receiveState();
+    battle.clickHand(2);
+    battle.press("play-button");
+    battle.receiveState({ myHand: ["JK", "JK"], select: { type: "SEVEN_PASS", count: 1, message: "1枚選んでください" } });
+    assert.deepEqual(battle.buttons(), [["選んだカードを渡す", true], ["", false], ["能力を発動", false]]);
+    battle.clickHand(0);
+    battle.press("play-button");
+    battle.receiveState({ myHand: ["JK"] });
+    battle.press("pass-button");
+    assert.deepEqual(battle.sent, [
+        { type: "PLAY", cards: ["S3"] },
+        { type: "SELECT", cards: ["JK"] },
+        { type: "PASS" },
+    ]);
+});
+
+test("role B chooses exactly one discard independently of hand and sends it when decided", () => {
     const fixture = loadView();
     const { battle_view: view, document, context } = fixture;
     view.renderState(state({ myRole: "B" }));
@@ -138,6 +509,8 @@ test("role B chooses exactly one discard independently of hand and sends it thro
     context.LOBBY_URL = "ws://localhost";
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
     document.getElementById("ability-button").click();
+    assert.deepEqual(sent, []);
+    document.getElementById("play-button").click();
     assert.deepEqual(sent, [{ target: null, cards: ["D7"] }]);
     view.renderState(state({ myRole: "B", field: { discard: ["H5"] } }));
     assert.deepEqual(Array.from(view.abilityCards()), []);
@@ -162,6 +535,8 @@ test("role D displays the exchange count and submits selected hand cards", () =>
     context.LOBBY_URL = "ws://localhost";
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
     document.getElementById("ability-button").click();
+    assert.deepEqual(sent, []);
+    document.getElementById("play-button").click();
     assert.deepEqual(sent, [{ target: null, cards: ["JK", "S3"] }]);
     view.renderState(state({ myRole: "D", myRoleDCount: 0 }));
     assert.match(document.getElementById("my-role-description").textContent, /0 枚/);
