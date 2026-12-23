@@ -91,6 +91,8 @@ class JudgeControlTest {
     void パスと能力はフェーズ内で1度まで() {
         Player p = game.getPlayers().get(0);
         p.setRole("A");
+        assertFalse(judge.canPass(p)); // 場が空のときはパスできない
+        game.getField().place(List.of(c("S3")), hanako);
         assertTrue(judge.canPass(p));
         assertTrue(judge.canUseAbility(p));
         p.useAbility("{}");
