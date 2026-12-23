@@ -349,7 +349,14 @@ const battle_view = {
         const is_playing = !!state && state.state === "PLAYING";
         const is_my_turn = is_playing && state.currentPlayer === state.myName && !state.select;
         const play_button = document.getElementById("play-button");
-        play_button.textContent = state && state.select ? "選んだカードを渡す" : "出す";
+        const select_message = state?.select?.message || "";
+        if (state && state.select) {
+            play_button.textContent = select_message.includes("捨て")
+                ? "選んだカードを捨てる"
+                : "選んだカードを渡す";
+        } else {
+            play_button.textContent = "出す";
+        }
         play_button.disabled = !(is_my_turn || (state && state.select));
         document.getElementById("pass-button").disabled = !is_my_turn;
         document.getElementById("ability-button").disabled = !(is_playing && me && !me.abilityUsed && !me.finished);
