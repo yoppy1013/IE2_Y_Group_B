@@ -273,18 +273,26 @@ const battle_view = {
             hand_box.children[Math.min(focused_hand_index, hand.length - 1)]?.focus();
         }
 
-        // 捨て札（全員に表示する。選べるのは、能力を使っていない役職Bの人だけ。ジョーカーは選べない）
+        // 捨て札（全員に表示し、役職Bはこのフェーズに捨てられたカードだけ選べる）
         const can_pick_discard = state.myRole === "B" && !!me && !me.abilityUsed && !me.finished;
         const discard = sortCodes(field.discard || []);
-        if (discard.length !== this.selection_discard.length || discard.some((code, index) => code !== this.selection_discard[index])) {
+        const pickable_counts = new Map();
+        (field.pickableDiscard || []).forEach((code) => pickable_counts.set(code, (pickable_counts.get(code) || 0) + 1));
+        if (!can_pick_discard || !pickable_counts.has(this.selection_discard[this.discard_index])
+            || discard.length !== this.selection_discard.length || discard.some((code, index) => code !== this.selection_discard[index])) {
             this.discard_index = null;
         }
         this.selection_discard = [...discard];
         document.getElementById("discard-area").hidden = false;
+        document.getElementById("discard-pickup-hint").hidden = !can_pick_discard;
         const discard_box = document.getElementById("discard-cards");
-        const focused_discard_index = [...discard_box.children].indexOf(document.activeElement);
+        const focused_discard_code = [...discard_box.children]
+            .find((card) => card === document.activeElement)?.dataset.code;
         discard_box.replaceChildren(...discard.map((code, index) => {
-            const selectable = can_pick_discard && code !== "JK";
+            const available_count = pickable_counts.get(code) || 0;
+            const selectable = can_pick_discard && available_count > 0;
+            if (selectable) pickable_counts.set(code, available_count - 1);
+            if (!selectable && this.discard_index === index) this.discard_index = null;
             const card = makeCard(code, selectable);
             if (selectable) {
                 setCardSelected(card, this.discard_index === index);
@@ -295,8 +303,8 @@ const battle_view = {
             }
             return card;
         }));
-        if (focused_discard_index >= 0 && can_pick_discard) {
-            discard_box.children[Math.min(focused_discard_index, discard.length - 1)]?.focus();
+        if (focused_discard_code) {
+            [...discard_box.children].find((card) => card.dataset.code === focused_discard_code && card.tagName === "BUTTON")?.focus();
         }
 
         // 手番・選択待ちの表示

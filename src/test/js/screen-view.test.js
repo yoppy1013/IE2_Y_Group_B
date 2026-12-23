@@ -149,6 +149,27 @@ test("role B can select a Joker only when it was discarded in the current phase"
     assert.deepEqual(Array.from(view.abilityCards()), ["JK"]);
 });
 
+test("discard eligibility respects duplicate counts and clears unavailable selections", () => {
+    const { battle_view: view, document } = loadView();
+    const withDiscards = pickableDiscard => state({
+        myRole: "B", field: { discard: ["JK", "JK"], pickableDiscard }
+    });
+    view.renderState(withDiscards(["JK", "JK"]));
+    document.getElementById("discard-cards").children[1].click();
+    view.renderState(withDiscards(["JK"]));
+    const cards = document.getElementById("discard-cards").children;
+    assert.equal(cards[0].tagName, "BUTTON");
+    assert.equal(cards[1].tagName, "DIV");
+    assert.deepEqual(Array.from(view.abilityCards()), []);
+    cards[0].click();
+    view.renderState(state({
+        myRole: "B", field: { discard: ["JK", "JK"], pickableDiscard: ["JK"] },
+        players: [{ userName: "alice", turnOrder: 1, abilityUsed: true }]
+    }));
+    assert.equal(document.getElementById("discard-pickup-hint").hidden, true);
+    assert.deepEqual(Array.from(view.abilityCards()), []);
+});
+
 test("role D displays the exchange count and submits selected hand cards", () => {
     const { battle_view: view, document, context } = loadView();
     view.renderState(state({ myRole: "D", myRoleDescription: "交換", myRoleDCount: 2 }));
@@ -219,6 +240,16 @@ test("STATE updates preserve focus on hand and discard controls", () => {
     }));
     const restored_card = [...document.getElementById("discard-cards").children].find(card => card.dataset.code === "D7");
     assert.equal(document.activeElement, restored_card);
+    restored_card.click();
+    assert.deepEqual(Array.from(view.abilityCards()), ["D7"]);
+    view.renderState(state({
+        myRole: "B",
+        field: { discard: ["S3", "H5", "D7"], pickableDiscard: ["S3", "H5"] }
+    }));
+    const unavailable_card = [...document.getElementById("discard-cards").children].find(card => card.dataset.code === "D7");
+    assert.equal(unavailable_card.tagName, "DIV");
+    assert.notEqual(document.activeElement, unavailable_card);
+    assert.deepEqual(Array.from(view.abilityCards()), []);
 });
 
 test("countdown uses elapsed time, resynchronizes on STATE, clamps to zero, and stops on screen exit", () => {
