@@ -401,7 +401,7 @@ class Boundary {
         this.closeApp();
         this.last_state = null;
 
-        this.app_communication = this.connectTo(ws_url);
+        this.app_communication = this.connectTo(Boundary.reachableUrl(ws_url, window.location.hostname));
 
         this.app_communication.sendMessage({
             type: GameType.JOIN,
@@ -413,6 +413,32 @@ class Boundary {
         this.showScreen(ScreenName.BATTLE, {
             userName: this.user_name
         });
+    }
+
+    /**
+     * サーバから届いた接続先を、このパソコンからつながる URL にする。
+     * アプリケーションサーバの wsUrl は、クライアント管理サーバが App を呼んだときのホスト名で作られるため、
+     * 同じパソコンで動かすと ws://localhost:8081/... になる。別のパソコンから見ると localhost は自分自身なので、
+     * そのままではつながらない。そこで、接続先が localhost で、画面を開いたホストが localhost 以外なら、
+     * ホスト名を画面を開いたホスト（＝サーバ役のパソコン）に置き換える。ポートとパスはそのまま使う。
+     *
+     * @param url       サーバから届いた URL（例：ws://localhost:8081/app/game）
+     * @param page_host 画面を開いたホスト名（location.hostname）
+     * @returns {string} 接続に使う URL
+     */
+    static reachableUrl(url, page_host) {
+        const LOOPBACK = ["localhost", "127.0.0.1", "[::1]", "::1"];
+        let parsed;
+        try {
+            parsed = new URL(url);
+        } catch (error) {
+            return url;
+        }
+        if (!page_host || LOOPBACK.includes(page_host) || !LOOPBACK.includes(parsed.hostname)) {
+            return url;
+        }
+        parsed.hostname = page_host;
+        return parsed.toString();
     }
 
     receiveFromApp(message) {
