@@ -25,9 +25,11 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -590,6 +592,64 @@ class ClientManagementCommunicationWebSocketTest {
         LoginUser bob = loginAs("bob", b);
         assertTrue(comm.sendMessage(bob, comm.createMessage("PING", null)));
         assertEquals("PING", b.next().get("type").getAsString());
+    }
+
+    // ------------------------------------------------------------------
+    // 応答の確認
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("ping_応答する相手は時刻が更新され応答しない相手だけが時間切れで切断される")
+    void pingUpdatesRespondingClientAndTimesOutSilentClient() throws Exception {
+        // 応答しない相手：Socket で WebSocket の接続だけして、届いた ping を読んでも pong を返さない
+        try (Socket silent = new Socket("127.0.0.1", port)) {
+            silent.setSoTimeout(5000);
+            silent.getOutputStream().write(("GET " + ClientManagementCommunication.WEBSOCKET_PATH + " HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1:" + port + "\r\n"
+                    + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                    + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            String silent_id = comm.opened_sessions.poll(5, TimeUnit.SECONDS);
+            assertNotNull(silent_id);
+            StringBuilder header = new StringBuilder();
+            while (header.indexOf("\r\n\r\n") < 0) {
+                int b = silent.getInputStream().read();
+                assertTrue(b >= 0, "接続の途中で切れました");
+                header.append((char) b);
+            }
+            // 応答する相手：JDK のクライアント（ブラウザと同じで、pong を自動で返す）
+            TestClient responding = connect();
+            String responding_id = sessionIdOf(responding);
+            long silent_before = comm.getLastResponseNanos(silent_id);
+            long responding_before = comm.getLastResponseNanos(responding_id);
+
+            comm.sendPings();
+
+            assertEquals(0x89, silent.getInputStream().read(), "ping が届くはず");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (comm.getLastResponseNanos(responding_id) == responding_before && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(comm.getLastResponseNanos(responding_id) > responding_before, "pong で時刻が更新されるはず");
+            assertEquals(silent_before, comm.getLastResponseNanos(silent_id));
+
+            // 応答しない相手だけが、ちょうど時間切れになる時刻
+            comm.closeTimedOutConnections(silent_before
+                    + TimeUnit.SECONDS.toNanos(ClientManagementCommunication.RESPONSE_TIMEOUT_SECONDS));
+            awaitDisconnected(silent_id);
+            assertFalse(comm.isConnected(silent_id));
+            assertTrue(comm.isConnected(responding_id));
+            assertNoMoreDisconnect(silent_id);
+        }
+    }
+
+    @Test
+    @DisplayName("応答の確認_Beanになるとデーモンスレッド1本で動いている")
+    void keepAliveRunsOnOneDaemonThreadWhenBean() {
+        List<Thread> threads = Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().equals(ClientManagementCommunication.KEEP_ALIVE_THREAD_NAME)).toList();
+        assertEquals(1, threads.size());
+        assertTrue(threads.get(0).isDaemon());
     }
 
     // ------------------------------------------------------------------

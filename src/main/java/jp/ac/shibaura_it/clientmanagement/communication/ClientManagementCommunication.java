@@ -22,7 +22,11 @@ import jp.ac.shibaura_it.clientmanagement.databaseserver.ResultData;
 import jp.ac.shibaura_it.clientmanagement.databaseserver.UserData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.PingMessage;
+import org.springframework.web.socket.PongMessage;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
@@ -42,6 +46,10 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -50,7 +58,7 @@ import java.util.LinkedHashMap;
  * クライアント管理サーバ（CM）の通信を受け持つクラス（Spring の WebSocketHandler）。
  * <ul>
  *   <li>クライアントとの WebSocket 通信（受信して type ごとに振り分ける・送信する）</li>
- *   <li>切断の検知（正常な切断も、想定外の切断も1回だけ通知する）</li>
+ *   <li>切断の検知（正常な切断も、想定外の切断も、応答がなくなった接続も、1回だけ通知する）</li>
  *   <li>アプリケーションサーバ（App）への REST 要求（UC007 の sendRequest）</li>
  * </ul>
  *
@@ -71,6 +79,15 @@ import java.util.LinkedHashMap;
  *   <li>App → CM の REST（戦績の保存・ゲーム終了の通知）は {@link LobbyApiController} が受ける。</li>
  * </ul>
  *
+ * <h2>応答がなくなった接続</h2>
+ * Wi-Fi 切れ・スリープ・電源断では、切断の通知が届かない。そのため、つながっている全員に WebSocket の ping を定期的に送り、
+ * {@value #RESPONSE_TIMEOUT_SECONDS} 秒応答がない接続を切断として扱う（ブラウザは ping に自動で応答する）。
+ * この確認は Bean になったときに始まり、サーバの終了時に止まる。{@code new} しただけでは始まらない。
+ *
+ * <h2>受信処理と切断処理の順番</h2>
+ * 同じ接続の受信処理と切断処理は、同時には行わない（{@link Connection}）。同時に行うと、ログインやルーム参加の途中で
+ * 切断処理が先に終わり、接続のない人がログイン中のまま、またはルームに入ったまま残ることがあるため。
+ *
  * <h2>判断待ちのところ</h2>
  * <ol>
  *   <li>「仮」と書いた type の名前（SIGN_UP など）と、合言葉のキー名（KEY_ROOM_PASSWORD）。今の名前で動いているが、班で決まったら直す。</li>
@@ -80,7 +97,8 @@ import java.util.LinkedHashMap;
  * <h2>メッセージの形式</h2>
  * <pre>{"type":"JOIN_ROOM","data":{...}}</pre>
  */
-public class ClientManagementCommunication extends TextWebSocketHandler implements WebSocketConfigurer {
+public class ClientManagementCommunication extends TextWebSocketHandler
+        implements WebSocketConfigurer, InitializingBean, DisposableBean {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientManagementCommunication.class);
 
@@ -143,6 +161,18 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     /** 1つのセッションに送りきれずにためておける量（バイト）。超えたらそのセッションを閉じる */
     private static final int SEND_BUFFER_SIZE_LIMIT = 512 * 1024;
 
+    /** 接続中の全員に ping を送る間隔（秒） */
+    static final long PING_INTERVAL_SECONDS = 10;
+
+    /** 最後の応答からこの秒数がたった接続を、切断として扱う。ping の応答を2回続けて逃しても、まだ切断にはならない長さ */
+    static final long RESPONSE_TIMEOUT_SECONDS = 40;
+
+    /** 応答がなくなった接続を探す間隔（秒）。ping と同じ間隔だと、切断として扱うのが最大で 10 秒ほど遅れるため短くする */
+    static final long TIMEOUT_CHECK_INTERVAL_SECONDS = 1;
+
+    /** ping の送信と、応答がなくなった接続の確認を行うスレッドの名前 */
+    static final String KEEP_ALIVE_THREAD_NAME = "cm-keep-alive";
+
     /** ログで伏せた値の代わりに出す文字列 */
     private static final String MASKED_VALUE = "***";
 
@@ -163,8 +193,11 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
     /** セッションIDから LoginUser を探すため（UC004〜006 の findBySessionId）。AccountControl と同じものを渡す */
     private final LoginUserList login_user_list;
 
-    /** セッションID → WebSocket のセッション（接続中のものだけ） */
-    private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+    /** セッションID → 接続（接続中のものだけ。切断と決まったら外す） */
+    private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+
+    /** 応答の確認を行うスレッド（1本）。始めていなければ null */
+    private ScheduledExecutorService keep_alive_executor;
 
     /** アカウント・戦績の保存先（設計図の connection の代わり。MySQL かメモリ） */
     private final Database database;
@@ -187,6 +220,32 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
             })
             .disableHtmlEscaping() // = や < を Unicode エスケープに変えず、そのまま送る
             .create();
+
+    /**
+     * 1つの接続の状態。受信処理と切断処理は、どちらも lock を持って行う（同時に行わないため）。
+     * <p>
+     * 切断処理をしたい側は、closed を true にしてから、待たずに lock を試す（{@link #handleDisconnectIfPossible}）。
+     * 取れなければ、lock を持っている側が、放したあとに closed を見て切断処理をする（{@link #releaseAndHandleDisconnect}）。
+     * 待つと、ルームのロックを持ったスレッドと互いに待ち合って、止まることがあるため。
+     */
+    private static final class Connection {
+        final String session_id;
+        /** 複数のスレッドから同時に送っても安全なように包んだセッション */
+        final WebSocketSession session;
+        final ReentrantLock lock = new ReentrantLock();
+        /** 最後に応答があった時刻（{@link #now()} の値） */
+        volatile long last_response_nanos;
+        /** 切断と決まったら true。以後のメッセージは処理しない */
+        volatile boolean closed;
+        /** 切断処理を始めたら true（1回だけ行うため）。lock を持って読み書きする */
+        boolean disconnect_handled;
+
+        Connection(WebSocketSession session, long now_nanos) {
+            this.session_id = session.getId();
+            this.session = session;
+            this.last_response_nanos = now_nanos;
+        }
+    }
 
     /**
      * @param app_server_url  App の REST の基準 URL（例：http://localhost:8081/app）。App へ要求を送らないなら null でもよい
@@ -245,8 +304,8 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         // 複数のスレッドから同時に送っても安全なように包む。
         // 応答の遅いクライアントがいても、送る側のスレッドはバッファに積んで先に戻れる
         // （時間・量の上限を超えたら、そのセッションを閉じる）
-        sessions.put(session.getId(),
-                new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MILLIS, SEND_BUFFER_SIZE_LIMIT));
+        connections.put(session.getId(), new Connection(
+                new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MILLIS, SEND_BUFFER_SIZE_LIMIT), now()));
         LOG.info("接続：{}", session.getId());
     }
 
@@ -255,8 +314,47 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         receiveMessage(session.getId(), message.getPayload());
     }
 
+    /** ping への応答（pong）を受けた */
+    @Override
+    protected void handlePongMessage(WebSocketSession session, PongMessage message) {
+        Connection connection = connections.get(session.getId());
+        if (connection != null) {
+            connection.last_response_nanos = now();
+        }
+    }
+
     /**
-     * クライアントからのメッセージを type ごとに振り分ける（設計図の receiveMessage）。
+     * クライアントからのメッセージを受け取る（設計図の receiveMessage）。
+     * 接続していない・切断と決まった接続のものは処理しない（ログインし直された状態で残らないように）。
+     * 処理中に切断と決まったら、処理が終わってから切断処理をする。
+     *
+     * @param session_id 送ってきた接続のセッションID
+     * @param message    受信した文字列
+     */
+    public void receiveMessage(String session_id, String message) {
+        LOG.info("受信（{}）：{}", session_id, maskForLog(message));
+        Connection connection = session_id == null ? null : connections.get(session_id);
+        if (connection == null) {
+            LOG.warn("接続していないため無視しました（{}）", session_id);
+            return;
+        }
+        connection.lock.lock();
+        try {
+            if (connection.closed) {
+                LOG.warn("切断した接続からのため無視しました（{}）", session_id);
+                return;
+            }
+            connection.last_response_nanos = now();
+            dispatchMessage(session_id, message);
+        } finally {
+            // 処理中は pong を読めないことがあるので、処理にかかった時間を「応答がない時間」に数えない
+            connection.last_response_nanos = now();
+            releaseAndHandleDisconnect(connection);
+        }
+    }
+
+    /**
+     * メッセージを type ごとに振り分ける。
      * 形式が正しくないメッセージは、返信の形式が決まっていないため、ログに残して無視する。
      * 処理中に例外が起きたら、送ってきた接続に ERROR を送る。接続は切らずに続ける
      * （Spring は例外が外に出ると接続を閉じるため、ここで止める）。
@@ -264,9 +362,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
      * @param session_id 送ってきた接続のセッションID
      * @param message    受信した文字列
      */
-    public void receiveMessage(String session_id, String message) {
-        LOG.info("受信（{}）：{}", session_id, maskForLog(message));
-
+    private void dispatchMessage(String session_id, String message) {
         JsonObject envelope = parseEnvelope(message);
         if (envelope == null) {
             LOG.warn("形式が正しくないため無視しました（{}）", session_id);
@@ -488,27 +584,171 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
-        String session_id = session.getId();
-        // remove が null なら、すでに切断処理済み（2回目は処理しない）
-        if (sessions.remove(session_id) == null) {
+        Connection connection = connections.get(session.getId());
+        // null なら、すでに切断として扱っている（2回目は処理しない）
+        if (connection == null) {
             return;
         }
-        LOG.info("切断：{}（{}）", session_id, status);
+        LOG.info("切断：{}（{}）", session.getId(), status);
+        markClosed(connection);
+        handleDisconnectIfPossible(connection);
+    }
+
+    /** 切断と決める。これ以後、この接続のメッセージは処理せず、この接続への送信もしない */
+    private void markClosed(Connection connection) {
+        connection.closed = true;
+        connections.remove(connection.session_id, connection);
+    }
+
+    /**
+     * 切断処理をする。ほかの処理が lock を持っていれば、待たずに戻る（その処理が、終わったあとに切断処理をする）。
+     * 自分のスレッドが持っているとき（この接続のメッセージの処理中に、この接続が閉じたとき）も同じ。
+     */
+    private void handleDisconnectIfPossible(Connection connection) {
+        if (connection.lock.isHeldByCurrentThread() || !connection.lock.tryLock()) {
+            return;
+        }
         try {
-            onDisconnect(session_id);
+            if (connection.disconnect_handled) {
+                return;
+            }
+            connection.disconnect_handled = true;
+            onDisconnect(connection.session_id);
         } catch (RuntimeException e) {
-            LOG.error("切断処理中に例外（{}）", session_id, e);
+            LOG.error("切断処理中に例外（{}）", connection.session_id, e);
+        } finally {
+            connection.lock.unlock();
+        }
+    }
+
+    /** lock を放し、持っている間に切断と決まっていたら切断処理をする。受信処理と時間切れの確認は、必ずこれで lock を放す */
+    private void releaseAndHandleDisconnect(Connection connection) {
+        connection.lock.unlock();
+        // 放したあとに見る。放す前に見ると、見てから放すまでの間に切断と決まったとき、だれも切断処理をしない
+        if (connection.closed) {
+            handleDisconnectIfPossible(connection);
         }
     }
 
     /**
-     * 切断されたとき（正常に閉じた場合も、想定外に切れた場合も）に、1つの接続につき1回だけ呼ばれる。
+     * 切断されたとき（正常に閉じた場合も、想定外に切れた場合も、応答がなくなった場合も）に、1つの接続につき1回だけ呼ばれる。
+     * 同じ接続のメッセージの処理中には呼ばれない（終わってから呼ばれる）。
      * ルームからの退出（ホストならルームの解散）とログアウトは、DisconnectControl が行う。
      */
     protected void onDisconnect(String session_id) {
         if (disconnectControl != null) {
             disconnectControl.handleDisconnect(session_id);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 応答の確認（通知なしに切れた接続を見つける）
+    // ------------------------------------------------------------------
+
+    /** 応答の確認を始める（Bean になったときに Spring が呼ぶ） */
+    @Override
+    public synchronized void afterPropertiesSet() {
+        if (keep_alive_executor != null) {
+            return;
+        }
+        keep_alive_executor = Executors.newSingleThreadScheduledExecutor(task -> {
+            Thread thread = new Thread(task, KEEP_ALIVE_THREAD_NAME);
+            thread.setDaemon(true);
+            return thread;
+        });
+        keep_alive_executor.scheduleWithFixedDelay(() -> runSafely(this::sendPings),
+                PING_INTERVAL_SECONDS, PING_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        keep_alive_executor.scheduleWithFixedDelay(() -> runSafely(() -> closeTimedOutConnections(now())),
+                TIMEOUT_CHECK_INTERVAL_SECONDS, TIMEOUT_CHECK_INTERVAL_SECONDS, TimeUnit.SECONDS);
+    }
+
+    /** 応答の確認を止める（サーバの終了時に Spring が呼ぶ） */
+    @Override
+    public synchronized void destroy() {
+        if (keep_alive_executor != null) {
+            keep_alive_executor.shutdownNow();
+            keep_alive_executor = null;
+        }
+    }
+
+    /** 例外を外に出さない（外に出ると、ScheduledExecutorService が次から実行しなくなるため） */
+    private static void runSafely(Runnable task) {
+        try {
+            task.run();
+        } catch (RuntimeException e) {
+            LOG.error("応答の確認中に例外", e);
+        }
+    }
+
+    /** 今の時刻（ナノ秒）。PC の時計を変えても影響されないもの。差だけに意味がある。テストで時刻を進められるように分けてある */
+    long now() {
+        return System.nanoTime();
+    }
+
+    /** 接続中の全員に ping を送る。1つの接続で失敗しても、ほかの接続には送る */
+    void sendPings() {
+        for (Connection connection : connections.values()) {
+            try {
+                connection.session.sendMessage(new PingMessage());
+            } catch (SessionLimitExceededException e) {
+                // 上限を超えると、包んだセッションはそれ以降の送信を黙って捨てるようになるので、切断として扱う
+                LOG.warn("送信が詰まったため切断として扱います（{}）：{}", connection.session_id, e.getMessage());
+                markClosed(connection);
+                handleDisconnectIfPossible(connection);
+                closeQuietly(connection.session, e.getStatus());
+            } catch (IOException | RuntimeException e) {
+                // ここでは切断にしない。応答がないままなら、時間切れで切断として扱う
+                LOG.warn("ping を送れませんでした（{}）：{}", connection.session_id, e.toString());
+            }
+        }
+    }
+
+    /**
+     * 最後の応答から {@value #RESPONSE_TIMEOUT_SECONDS} 秒以上たった接続を、切断として扱う。
+     * 先に全部の切断処理（ルームからの退出とログアウト）をして、そのあとで接続を閉じる。
+     * 相手がいない接続は、閉じるのに時間がかかることがあるため。
+     *
+     * @param now_nanos 今の時刻（{@link #now()} の値）
+     */
+    void closeTimedOutConnections(long now_nanos) {
+        List<Connection> timed_out = new ArrayList<>();
+        for (Connection connection : connections.values()) {
+            if (disconnectIfTimedOut(connection, now_nanos)) {
+                timed_out.add(connection);
+            }
+        }
+        for (Connection connection : timed_out) {
+            closeQuietly(connection.session, CloseStatus.SESSION_NOT_RELIABLE);
+        }
+    }
+
+    /** @return 時間切れで切断として扱ったら true。メッセージを処理中の接続は、時間切れにしない */
+    private boolean disconnectIfTimedOut(Connection connection, long now_nanos) {
+        if (!isTimedOut(connection, now_nanos) || !connection.lock.tryLock()) {
+            return false;
+        }
+        try {
+            // lock を取るまでの間に、メッセージの処理が終わって時刻が新しくなったかもしれないので、もう一度見る
+            if (connection.closed || !isTimedOut(connection, now_nanos)) {
+                return false;
+            }
+            LOG.warn("応答がないため切断として扱います（{}）：最後の応答から {} 秒", connection.session_id,
+                    TimeUnit.NANOSECONDS.toSeconds(now_nanos - connection.last_response_nanos));
+            markClosed(connection);
+            return true;
+        } finally {
+            releaseAndHandleDisconnect(connection);
+        }
+    }
+
+    private static boolean isTimedOut(Connection connection, long now_nanos) {
+        return now_nanos - connection.last_response_nanos >= TimeUnit.SECONDS.toNanos(RESPONSE_TIMEOUT_SECONDS);
+    }
+
+    /** @return その接続の最後の応答の時刻（{@link #now()} の値）。接続中でなければ null。テストで確かめるため */
+    Long getLastResponseNanos(String session_id) {
+        Connection connection = connections.get(session_id);
+        return connection == null ? null : connection.last_response_nanos;
     }
 
     // ------------------------------------------------------------------
@@ -572,7 +812,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
         if (msg == null) {
             throw new IllegalArgumentException("msg は null にできません");
         }
-        WebSocketSession session = session_id == null ? null : sessions.get(session_id);
+        WebSocketSession session = findSession(session_id);
         if (session == null || !session.isOpen()) {
             LOG.warn("送信先がありません（{}）：{}", session_id, maskForLog(msg));
             return false;
@@ -623,13 +863,19 @@ public class ClientManagementCommunication extends TextWebSocketHandler implemen
 
     /** @return そのセッションが接続中なら true */
     public boolean isConnected(String session_id) {
-        WebSocketSession session = session_id == null ? null : sessions.get(session_id);
+        WebSocketSession session = findSession(session_id);
         return session != null && session.isOpen();
     }
 
     /** @return 接続中のセッションの数 */
     public int getConnectionCount() {
-        return sessions.size();
+        return connections.size();
+    }
+
+    /** @return 接続中のセッション（包んだもの）。なければ null */
+    private WebSocketSession findSession(String session_id) {
+        Connection connection = session_id == null ? null : connections.get(session_id);
+        return connection == null ? null : connection.session;
     }
 
     // ---- database（保存先は Database。cm.storage で MySQL かメモリかを選ぶ） ----
