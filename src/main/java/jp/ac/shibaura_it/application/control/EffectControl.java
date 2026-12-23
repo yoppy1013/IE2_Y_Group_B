@@ -5,7 +5,6 @@ import jp.ac.shibaura_it.application.entity.Game;
 import jp.ac.shibaura_it.application.entity.Player;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -84,8 +83,7 @@ public class EffectControl {
      *
      * @param player        能力を使う人
      * @param target        役職A の交換相手（他の役職では null）
-     * @param selected_cards 役職A は自分の手札から1枚、役職B は捨て札から1枚、
-     *                       役職D は自分の手札から交換枚数分（getRoleDExchangeCount）、C は空
+     * @param selected_cards 役職A は自分の手札から1枚、役職B は捨て札から1枚、C・D は空
      * @throws IllegalArgumentException 入力が正しくない、または能力を使える状況でない場合
      */
     public void applyRoleAbility(Player player, Player target, List<Card> selected_cards) {
@@ -98,7 +96,7 @@ public class EffectControl {
             case "A" -> roleA(player, target, selected);
             case "B" -> roleB(player, selected);
             case "C" -> roleC(player);
-            case "D" -> roleD(player, selected);
+            case "D" -> roleD(player);
             default -> throw new IllegalArgumentException("不明な役職です: " + role);
         };
     }
@@ -169,114 +167,26 @@ public class EffectControl {
         return new AbilityResult(player.getUserName() + " が役職Cの能力で最弱カードを強化しました", priv);
     }
 
-    /**
-     * 役職D で交換する枚数を返す（画面で「何枚選ぶか」を表示するときにも使う）。
-     * 自分の手札の半分（小数点以下切り捨て）。上がっていない他プレイヤーの手札の合計がそれより少なければ、その合計。
-     *
-     * @return 交換枚数。0 なら能力を使えない
-     */
-    public int getRoleDExchangeCount(Player player) {
-        int half = player.getHandCount() / 2;
-        int others = 0;
+    /** D：ランダムな他プレイヤー1人の手札をすべて見る */
+    private AbilityResult roleD(Player player) {
+        List<Player> candidates = new ArrayList<>();
         for (Player p : game.getPlayers()) {
-            if (p != player && !p.isFinished()) {
-                others += p.getHandCount();
+            if (p != player && !p.isFinished() && p.getHandCount() > 0) {
+                candidates.add(p);
             }
         }
-        return Math.min(half, others);
-    }
-
-    /**
-     * D：自分の手札の半分（小数点以下切り捨て）を、上がっていない他プレイヤー全員の手札のうちランダムなカードと交換する。
-     * 渡すカードは自分で選び、受け取るカードと、渡したカードの行き先はランダムに決まる。
-     * 交換の前後で、全員の手札枚数は変わらない。
-     */
-    private AbilityResult roleD(Player player, List<Card> selected) {
-        if (player.getHandCount() < 2) {
-            throw new IllegalArgumentException("手札が2枚以上ないと使えません");
+        if (candidates.isEmpty()) {
+            throw new IllegalArgumentException("手札を見られるプレイヤーがいません");
         }
-        int count = getRoleDExchangeCount(player);
-        if (count == 0) {
-            throw new IllegalArgumentException("交換できるプレイヤーがいません");
+        Player seen = candidates.get(game.getRandom().nextInt(candidates.size()));
+        StringJoiner hand = new StringJoiner(" ");
+        for (Card c : seen.getHand()) {
+            hand.add(c.toCode());
         }
-        if (selected.size() != count) {
-            throw new IllegalArgumentException("交換に出すカードを " + count + " 枚選んでください");
-        }
-        // 選んだカードがすべて手札にあり、同じカードを2回選んでいないか確かめる
-        List<Card> rest = new ArrayList<>(player.getHand());
-        for (Card c : selected) {
-            if (!rest.remove(c)) {
-                throw new IllegalArgumentException("手札にないカード、または同じカードが選ばれています");
-            }
-        }
-
-        // 他プレイヤー全員の手札をまとめ、ランダムに count 枚選ぶ
-        List<Player> owners = new ArrayList<>();
-        List<Card> pool = new ArrayList<>();
-        for (Player p : game.getPlayers()) {
-            if (p != player && !p.isFinished()) {
-                for (Card c : p.getHand()) {
-                    owners.add(p);
-                    pool.add(c);
-                }
-            }
-        }
-        List<Integer> order = new ArrayList<>();
-        for (int i = 0; i < pool.size(); i++) {
-            order.add(i);
-        }
-        Collections.shuffle(order, game.getRandom());
-
-        // 渡すカードの順番もランダムにして、受け取ったカードの持ち主に1枚ずつ渡す
-        List<Card> giving = new ArrayList<>(selected);
-        Collections.shuffle(giving, game.getRandom());
-
-        List<Card> received = new ArrayList<>();
-        Map<Player, List<Card>> lost = new LinkedHashMap<>();
-        Map<Player, List<Card>> gained = new LinkedHashMap<>();
-        for (int i = 0; i < count; i++) {
-            Player owner = owners.get(order.get(i));
-            Card taken = pool.get(order.get(i));
-            Card given = giving.get(i);
-            received.add(taken);
-            lost.computeIfAbsent(owner, k -> new ArrayList<>()).add(taken);
-            gained.computeIfAbsent(owner, k -> new ArrayList<>()).add(given);
-        }
-
-        // ここまで手札は変更していない。ここから一度に入れ替える
-        for (Card c : selected) {
-            player.removeCard(c);
-        }
-        for (Map.Entry<Player, List<Card>> e : lost.entrySet()) {
-            for (Card c : e.getValue()) {
-                e.getKey().removeCard(c);
-            }
-        }
-        for (Card c : received) {
-            player.addCard(c);
-        }
-        for (Map.Entry<Player, List<Card>> e : gained.entrySet()) {
-            for (Card c : e.getValue()) {
-                e.getKey().addCard(c);
-            }
-        }
-
         Map<Player, String> priv = new LinkedHashMap<>();
-        priv.put(player, joinCards(selected) + " を渡し、" + joinCards(received) + " を受け取りました");
-        for (Player p : lost.keySet()) {
-            priv.put(p, player.getUserName() + " の能力で " + joinCards(lost.get(p)) + " を渡し、"
-                    + joinCards(gained.get(p)) + " を受け取りました");
-        }
-        return new AbilityResult(player.getUserName() + " が役職Dの能力で手札を " + count
-                + " 枚交換しました", priv);
-    }
-
-    private static String joinCards(List<Card> cards) {
-        StringJoiner joiner = new StringJoiner(", ");
-        for (Card c : cards) {
-            joiner.add(c.toString());
-        }
-        return joiner.toString();
+        priv.put(player, seen.getUserName() + " の手札: " + hand);
+        return new AbilityResult(player.getUserName() + " が役職Dの能力で " + seen.getUserName()
+                + " の手札を見ました", priv);
     }
 
     private static Card requireOne(List<Card> selected, String message) {
