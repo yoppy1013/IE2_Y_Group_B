@@ -493,6 +493,7 @@ public final class GameControl {
     private void startNewPhase(Player parent) {
         phase_control.endPhase();
         phase_control.startPhase(parent);
+        resetAbilityUsage(game.getPlayers());
         current_player = parent;
         startTurn();
     }

@@ -23,6 +23,7 @@ public class GameResult {
     /** 何戦目の結果か */
     private final int game_count;
     private final Map<String, Rank> results = new LinkedHashMap<>();
+    private final Map<String, String> roles = new LinkedHashMap<>();
     private Date finished_at;
 
     public GameResult(String room_code, int game_count) {
@@ -33,6 +34,7 @@ public class GameResult {
     /** プレイヤーの身分を記録する */
     public void addResult(Player player, Rank rank) {
         results.put(player.getUserName(), rank);
+        roles.put(player.getUserName(), player.getRole());
     }
 
     /**
@@ -43,6 +45,10 @@ public class GameResult {
      */
     public Rank getResult(String user_id) {
         return results.get(user_id);
+    }
+
+    public String getRole(String user_id) {
+        return roles.get(user_id);
     }
 
     /**
@@ -62,6 +68,9 @@ public class GameResult {
             row.addProperty("userName", e.getKey());
             row.addProperty("rank", e.getValue().name());
             row.addProperty("order", e.getValue().ordinal() + 1);
+            if (roles.get(e.getKey()) != null) {
+                row.addProperty("role", roles.get(e.getKey()));
+            }
             array.add(row);
         }
         json.add("results", array);
