@@ -76,7 +76,7 @@ function state(overrides = {}) {
             { userName: "alice", turnOrder: 1, handCount: 3 },
             { userName: "bob", turnOrder: 2, handCount: 2 }
         ],
-        field: { cards: [], discard: ["H5", "D7"] },
+        field: { cards: [], discard: ["H5", "D7"], pickableDiscard: ["H5", "D7"] },
         ...overrides
     };
 }
@@ -105,6 +105,7 @@ test("role B chooses exactly one discard independently of hand and sends it thro
     const { battle_view: view, document, context } = fixture;
     view.renderState(state({ myRole: "B" }));
     assert.equal(document.getElementById("discard-area").hidden, false);
+    assert.equal(document.getElementById("discard-pickup-hint").hidden, false);
     document.getElementById("my-hand").children[0].click();
     const discard = document.getElementById("discard-cards").children;
     discard[0].click();
@@ -122,11 +123,30 @@ test("role B chooses exactly one discard independently of hand and sends it thro
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
     document.getElementById("ability-button").click();
     assert.deepEqual(sent, [{ target: null, cards: ["D7"] }]);
-    view.renderState(state({ myRole: "B", field: { discard: ["H5"] } }));
+    view.renderState(state({ myRole: "B", field: { discard: ["H5", "D7"], pickableDiscard: [] } }));
     assert.deepEqual(Array.from(view.abilityCards()), []);
+    view.renderState(state({ myRole: "B", field: { discard: ["H5"], pickableDiscard: [] } }));
+    assert.deepEqual(Array.from(view.abilityCards()), []);
+    assert.equal(document.getElementById("discard-cards").children[0].tagName, "DIV");
     view.renderState(state({ myRole: "C" }));
-    assert.equal(document.getElementById("discard-area").hidden, true);
+    assert.equal(document.getElementById("discard-area").hidden, false);
+    assert.equal(document.getElementById("discard-pickup-hint").hidden, true);
+    assert.equal(document.getElementById("discard-cards").children.length, 2);
+    assert.ok([...document.getElementById("discard-cards").children].every(card => card.tagName === "DIV"));
     assert.deepEqual(Array.from(view.abilityCards()), []);
+});
+
+test("role B can select a Joker only when it was discarded in the current phase", () => {
+    const { battle_view: view, document } = loadView();
+    view.renderState(state({
+        myRole: "B",
+        field: { discard: ["JK", "H5"], pickableDiscard: ["JK"] }
+    }));
+    const discard = document.getElementById("discard-cards").children;
+    assert.equal(discard[0].tagName, "DIV");
+    assert.equal(discard[1].tagName, "BUTTON");
+    discard[1].click();
+    assert.deepEqual(Array.from(view.abilityCards()), ["JK"]);
 });
 
 test("role D displays the exchange count and submits selected hand cards", () => {
@@ -180,6 +200,25 @@ test("STATE updates preserve focus on hand and discard controls", () => {
     document.getElementById("discard-cards").children[1].focus();
     view.renderState(state({ myRole: "B" }));
     assert.equal(document.activeElement, document.getElementById("discard-cards").children[1]);
+    document.getElementById("discard-cards").children[1].focus();
+    view.renderState(state({
+        myRole: "B",
+        field: {
+            discard: ["H5", "D7"],
+            pickableDiscard: ["H5", "D7"]
+        }
+    }));
+    const focused_card = [...document.getElementById("discard-cards").children].find(card => card.dataset.code === "D7");
+    assert.equal(document.activeElement, focused_card);
+    view.renderState(state({
+        myRole: "B",
+        field: {
+            discard: ["S3", "H5", "D7"],
+            pickableDiscard: ["S3", "H5", "D7"]
+        }
+    }));
+    const restored_card = [...document.getElementById("discard-cards").children].find(card => card.dataset.code === "D7");
+    assert.equal(document.activeElement, restored_card);
 });
 
 test("countdown uses elapsed time, resynchronizes on STATE, clamps to zero, and stops on screen exit", () => {

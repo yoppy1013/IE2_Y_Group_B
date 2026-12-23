@@ -78,7 +78,7 @@ public class Game {
 
     /** 場・フェーズ・革命を初期化し、53枚を手番順に配り切る */
     private void prepareDeal() {
-        field.clear();
+        field.resetAll();
         phase.reset();
         revolution = false;
         sortByTurnOrder();
