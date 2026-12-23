@@ -46,9 +46,12 @@ import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.ArrayList;
 import java.util.List;
@@ -198,6 +201,8 @@ public class ClientManagementCommunication extends TextWebSocketHandler
 
     /** 応答の確認を行うスレッド（1本）。始めていなければ null */
     private ScheduledExecutorService keep_alive_executor;
+    private final ExecutorService keep_alive_workers = Executors.newThreadPerTaskExecutor(
+            Thread.ofPlatform().daemon().name("cm-keep-alive-worker-", 0).factory());
 
     /** アカウント・戦績の保存先（設計図の connection の代わり。MySQL かメモリ） */
     private final Database database;
@@ -233,6 +238,8 @@ public class ClientManagementCommunication extends TextWebSocketHandler
         /** 複数のスレッドから同時に送っても安全なように包んだセッション */
         final WebSocketSession session;
         final ReentrantLock lock = new ReentrantLock();
+        final AtomicBoolean ping_pending = new AtomicBoolean();
+        final AtomicBoolean timeout_pending = new AtomicBoolean();
         /** 最後に応答があった時刻（{@link #now()} の値） */
         volatile long last_response_nanos;
         /** 切断と決まったら true。以後のメッセージは処理しない */
@@ -319,7 +326,14 @@ public class ClientManagementCommunication extends TextWebSocketHandler
     protected void handlePongMessage(WebSocketSession session, PongMessage message) {
         Connection connection = connections.get(session.getId());
         if (connection != null) {
-            connection.last_response_nanos = now();
+            connection.lock.lock();
+            try {
+                if (!connection.closed) {
+                    connection.last_response_nanos = now();
+                }
+            } finally {
+                releaseAndHandleDisconnect(connection);
+            }
         }
     }
 
@@ -669,6 +683,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler
             keep_alive_executor.shutdownNow();
             keep_alive_executor = null;
         }
+        keep_alive_workers.shutdownNow();
     }
 
     /** 例外を外に出さない（外に出ると、ScheduledExecutorService が次から実行しなくなるため） */
@@ -688,38 +703,65 @@ public class ClientManagementCommunication extends TextWebSocketHandler
     /** 接続中の全員に ping を送る。1つの接続で失敗しても、ほかの接続には送る */
     void sendPings() {
         for (Connection connection : connections.values()) {
-            try {
-                connection.session.sendMessage(new PingMessage());
-            } catch (SessionLimitExceededException e) {
-                // 上限を超えると、包んだセッションはそれ以降の送信を黙って捨てるようになるので、切断として扱う
-                LOG.warn("送信が詰まったため切断として扱います（{}）：{}", connection.session_id, e.getMessage());
-                markClosed(connection);
-                handleDisconnectIfPossible(connection);
-                closeQuietly(connection.session, e.getStatus());
-            } catch (IOException | RuntimeException e) {
-                // ここでは切断にしない。応答がないままなら、時間切れで切断として扱う
-                LOG.warn("ping を送れませんでした（{}）：{}", connection.session_id, e.toString());
-            }
+            submitKeepAlive(connection.ping_pending, () -> sendPing(connection));
+        }
+    }
+
+    private void sendPing(Connection connection) {
+        if (connection.closed) {
+            return;
+        }
+        try {
+            connection.session.sendMessage(new PingMessage());
+        } catch (SessionLimitExceededException e) {
+            // 上限を超えると、包んだセッションはそれ以降の送信を黙って捨てるようになるので、切断として扱う
+            LOG.warn("送信が詰まったため切断として扱います（{}）：{}", connection.session_id, e.getMessage());
+            markClosed(connection);
+            handleDisconnectIfPossible(connection);
+            closeQuietly(connection.session, e.getStatus());
+        } catch (IOException | RuntimeException e) {
+            // ここでは切断にしない。応答がないままなら、時間切れで切断として扱う
+            LOG.warn("ping を送れませんでした（{}）：{}", connection.session_id, e.toString());
         }
     }
 
     /**
      * 最後の応答から {@value #RESPONSE_TIMEOUT_SECONDS} 秒以上たった接続を、切断として扱う。
-     * 先に全部の切断処理（ルームからの退出とログアウト）をして、そのあとで接続を閉じる。
-     * 相手がいない接続は、閉じるのに時間がかかることがあるため。
+     * 接続ごとに切断処理（ルームからの退出とログアウト）をして、そのあとで接続を閉じる。
      *
      * @param now_nanos 今の時刻（{@link #now()} の値）
      */
     void closeTimedOutConnections(long now_nanos) {
-        List<Connection> timed_out = new ArrayList<>();
         for (Connection connection : connections.values()) {
-            if (disconnectIfTimedOut(connection, now_nanos)) {
-                timed_out.add(connection);
+            if (isTimedOut(connection, now_nanos)) {
+                submitKeepAlive(connection.timeout_pending, () -> {
+                    if (disconnectIfTimedOut(connection, now_nanos)) {
+                        closeQuietly(connection.session, CloseStatus.SESSION_NOT_RELIABLE);
+                    }
+                });
             }
         }
-        for (Connection connection : timed_out) {
-            closeQuietly(connection.session, CloseStatus.SESSION_NOT_RELIABLE);
+    }
+
+    private void submitKeepAlive(AtomicBoolean pending, Runnable task) {
+        if (!pending.compareAndSet(false, true)) {
+            return;
         }
+        try {
+            executeKeepAliveTask(() -> {
+                try {
+                    runSafely(task);
+                } finally {
+                    pending.set(false);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            pending.set(false);
+        }
+    }
+
+    void executeKeepAliveTask(Runnable task) {
+        keep_alive_workers.execute(task);
     }
 
     /** @return 時間切れで切断として扱ったら true。メッセージを処理中の接続は、時間切れにしない */

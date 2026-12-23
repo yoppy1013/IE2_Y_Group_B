@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -56,6 +57,10 @@ class ClientManagementCommunicationDisconnectTest {
         /** null でなければ、処理に入ったことを entered で知らせ、release が開くまで止まる */
         volatile CountDownLatch entered;
         volatile CountDownLatch release;
+        volatile boolean async_keep_alive;
+        volatile Thread clock_thread;
+        volatile CountDownLatch clock_entered;
+        volatile CountDownLatch clock_release;
 
         TestCommunication(LoginUserList login_user_list) {
             super(null, login_user_list);
@@ -63,7 +68,27 @@ class ClientManagementCommunicationDisconnectTest {
 
         @Override
         long now() {
+            if (Thread.currentThread() == clock_thread) {
+                clock_entered.countDown();
+                try {
+                    if (!clock_release.await(10, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("時計の待機が時間切れになりました");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+            }
             return now_nanos;
+        }
+
+        @Override
+        void executeKeepAliveTask(Runnable task) {
+            if (async_keep_alive) {
+                super.executeKeepAliveTask(task);
+            } else {
+                task.run();
+            }
         }
 
         void setSeconds(double seconds) {
@@ -181,6 +206,9 @@ class ClientManagementCommunicationDisconnectTest {
         if (comm.release != null) {
             comm.release.countDown();
         }
+        if (comm.clock_release != null) {
+            comm.clock_release.countDown();
+        }
         comm.destroy();
         pool.shutdownNow();
     }
@@ -221,6 +249,104 @@ class ClientManagementCommunicationDisconnectTest {
         assertTrue(comm.disconnected.isEmpty());
         comm.checkAt(70);
         assertEquals(2, comm.disconnected.size());
+    }
+
+    @Test
+    @DisplayName("pong の時刻更新中は時間切れを確定しない")
+    void pongUpdateAndTimeoutAreSerialized() throws Exception {
+        Peer peer = connect("pong");
+        comm.setSeconds(39);
+        comm.clock_entered = new CountDownLatch(1);
+        comm.clock_release = new CountDownLatch(1);
+        Future<?> pong = pool.submit(() -> {
+            comm.clock_thread = Thread.currentThread();
+            try {
+                comm.handleMessage(peer.session, new PongMessage());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        assertTrue(comm.clock_entered.await(5, TimeUnit.SECONDS));
+        comm.checkAt(40);
+        assertTrue(comm.disconnected.isEmpty());
+        comm.clock_release.countDown();
+        pong.get(5, TimeUnit.SECONDS);
+        comm.checkAt(79.999);
+        assertTrue(comm.disconnected.isEmpty());
+        comm.checkAt(80);
+        assertEquals(List.of("pong"), List.copyOf(comm.disconnected));
+    }
+
+    @Test
+    @DisplayName("ping が止まっても他の接続の ping と時間切れ確認が進む")
+    void blockedPingDoesNotBlockOtherConnections() throws Exception {
+        comm.async_keep_alive = true;
+        Peer blocked = connect("blocked");
+        Peer other = connect("other");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            entered.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return null;
+        }).when(blocked.session).sendMessage(any());
+        try {
+            comm.sendPings();
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertNotNull(other.pings.poll(5, TimeUnit.SECONDS));
+            comm.sendPings();
+            verify(blocked.session, times(1)).sendMessage(any());
+            comm.setSeconds(40);
+            comm.afterPropertiesSet();
+            assertNotNull(comm.disconnected.poll(5, TimeUnit.SECONDS));
+            assertNotNull(comm.disconnected.poll(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("ルームロック待ちの切断処理があっても他の接続の時間切れ確認が進む")
+    void blockedDisconnectDoesNotBlockOtherTimeouts() throws Exception {
+        comm.async_keep_alive = true;
+        Peer host = login("host", "host");
+        Peer member = login("member", "member");
+        String password = createRoom(host);
+        joinRoom(password, member, host);
+        Room room = room_list.findByPassword(password);
+        Peer other = connect("other");
+        synchronized (room) {
+            comm.setSeconds(40);
+            comm.afterPropertiesSet();
+            List<String> disconnected = new ArrayList<>();
+            for (int i = 0; i < 3; i++) {
+                disconnected.add(comm.disconnected.poll(5, TimeUnit.SECONDS));
+            }
+            assertTrue(disconnected.containsAll(List.of("host", "member", "other")));
+            verify(other.session, org.mockito.Mockito.timeout(5000)).close(any());
+        }
+    }
+
+    @Test
+    @DisplayName("接続を閉じる処理が止まっても他の接続の時間切れ確認が進む")
+    void blockedCloseDoesNotBlockOtherTimeouts() throws Exception {
+        comm.async_keep_alive = true;
+        Peer blocked = connect("blocked");
+        Peer other = connect("other");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            entered.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return null;
+        }).when(blocked.session).close(any());
+        try {
+            comm.checkAt(40);
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            verify(other.session, org.mockito.Mockito.timeout(5000)).close(any());
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test
