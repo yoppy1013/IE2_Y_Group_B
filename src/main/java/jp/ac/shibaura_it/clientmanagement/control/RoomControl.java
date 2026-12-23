@@ -154,7 +154,6 @@ public class RoomControl {
      * ルームから退出する（UC006）。ホストが退出したらルームを解散する。
      * 退出した本人への LEFT_ROOM の送信は呼び出し側が行う（UC006 の 6.1）。
      * どのルームにも入っていなければ何もしない。
-     * ROOM_DISSOLVED の data は、合言葉と message（解散の理由。画面に出す文）。
      */
     public void leaveRoom(LoginUser loginUser) {
         Room room = loginUser.getCurrentRoom();
@@ -178,6 +177,7 @@ public class RoomControl {
 
     /**
      * ルームを解散する（UC006 Alt-2）。全員の参加中のルームを外し、ホスト以外に ROOM_DISSOLVED を送って、一覧から消す。
+     * ROOM_DISSOLVED の data は、合言葉と message（解散の理由。画面に出す文）。
      */
     public void dissolveRoom(Room room) {
         synchronized (room) {
