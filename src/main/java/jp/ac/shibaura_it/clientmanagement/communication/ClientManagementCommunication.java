@@ -548,9 +548,10 @@ public class ClientManagementCommunication extends TextWebSocketHandler
      * <ul>
      *   <li>ゲームがある：ホストが開始ボタンを2回押したときの2回目なので、何も送らない
      *       （送ると、始まっているゲームの画面にエラーが出てしまう）。</li>
-     *   <li>ゲームが無い：ルームを待機中に戻し、開始をもう一度だけ試す。その結果は、ふつうに開始したときと同じに扱う。
+     *   <li>ゲームが無い、または、だれも参加しないまま放置されている（stale）：ルームを待機中に戻し、開始をもう一度だけ試す。
+     *       その結果は、ふつうに開始したときと同じに扱う。放置されたゲームは、App が作り直しの要求のときに片づける。
      *       もう一度ゲーム中になっていたら（ほかの要求が先に開始したなど）、確かめ直さずに終わる。</li>
-     *   <li>分からない（App の応答が無い、エラーを返した など）：ルームはそのままにし、本人だけに {@link #START_FAILED}
+     *   <li>分からない（App の応答が無い、接続できない、エラーを返した など）：ルームはそのままにし、本人だけに {@link #START_FAILED}
      *       （result は IN_GAME）を送る。</li>
      * </ul>
      * App への確認はルームのロックを持たずに行う。確かめている間に、本人がルームから外れたり、ルームが解散されたり、
@@ -602,7 +603,9 @@ public class ClientManagementCommunication extends TextWebSocketHandler
         }
         // ルームのロックを持たずに確かめる（待っている間も、ほかの人が退出などをできるように）
         AppGameStatus status = checkGameOnApp(room.getPassword());
-        if (status == AppGameStatus.EXISTS) {
+        if (status == AppGameStatus.STALE) {
+            LOG.warn("App のゲームは、だれも参加しないまま放置されているため、作り直します（{}）", host.getUserName());
+        } else if (status == AppGameStatus.EXISTS) {
             LOG.info("ゲーム中のため、開始の要求を無視しました（{}）", host.getUserName());
             return;
         }
@@ -630,9 +633,11 @@ public class ClientManagementCommunication extends TextWebSocketHandler
     private enum AppGameStatus {
         /** ゲームがある（App が 200 を返した） */
         EXISTS,
-        /** ゲームは無い（App が 404 を返した、または接続を断られた） */
+        /** ゲームは無い（App が 404 を返した） */
         ABSENT,
-        /** 分からない（時間内に応答が無い、ほかの状態コード、URL が未設定・正しくない、中断された） */
+        /** ゲームはあるが、だれも参加しないまま放置されている（App が 200 で stale=true を返した）。App は作り直しの要求で片づける */
+        STALE,
+        /** 分からない（時間内に応答が無い、接続できない、ほかの状態コード、URL が未設定・正しくない、中断された） */
         UNKNOWN
     }
 
@@ -670,7 +675,7 @@ public class ClientManagementCommunication extends TextWebSocketHandler
             int status = response.statusCode();
             LOG.info("App から応答：{} {}", status, maskForLog(response.body()));
             return switch (status) {
-                case 200 -> AppGameStatus.EXISTS;
+                case 200 -> isStaleGame(response.body()) ? AppGameStatus.STALE : AppGameStatus.EXISTS;
                 case 404 -> AppGameStatus.ABSENT;
                 default -> AppGameStatus.UNKNOWN;
             };
@@ -679,9 +684,10 @@ public class ClientManagementCommunication extends TextWebSocketHandler
             LOG.warn("App への接続が時間内に終わりませんでした（{}）：{}", uri, e.toString());
             return AppGameStatus.UNKNOWN;
         } catch (ConnectException e) {
-            // 接続を断られた：App が動いていないので、ゲームも無い
+            // 接続できなかった：App が止まっているのか、一時的な通信の失敗なのか分からない。
+            // 動いているゲームを巻き戻さないように、「無い」とは決めない（App が戻れば、404 でやり直せる）
             LOG.warn("App に接続できませんでした（{}）：{}", uri, e.toString());
-            return AppGameStatus.ABSENT;
+            return AppGameStatus.UNKNOWN;
         } catch (IOException e) {
             LOG.warn("App のゲームの有無を確かめられませんでした（{}）：{}", uri, e.toString());
             return AppGameStatus.UNKNOWN;
@@ -689,6 +695,20 @@ public class ClientManagementCommunication extends TextWebSocketHandler
             Thread.currentThread().interrupt();
             LOG.warn("App への確認が中断されました（{}）", uri);
             return AppGameStatus.UNKNOWN;
+        }
+    }
+
+    /** App の GET の本文が stale=true なら true。読めない・項目が無い（古い App）ときは false（ゲームがあるものとして扱う） */
+    private static boolean isStaleGame(String body) {
+        try {
+            JsonElement parsed = JsonParser.parseString(body);
+            if (!parsed.isJsonObject()) {
+                return false;
+            }
+            JsonElement stale = parsed.getAsJsonObject().get("stale");
+            return stale instanceof JsonPrimitive primitive && primitive.isBoolean() && primitive.getAsBoolean();
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

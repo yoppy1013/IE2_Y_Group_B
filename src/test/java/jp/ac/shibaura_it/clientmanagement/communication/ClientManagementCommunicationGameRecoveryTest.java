@@ -67,6 +67,8 @@ class ClientManagementCommunicationGameRecoveryTest {
     private final BlockingQueue<String> requests = new LinkedBlockingQueue<>();
     /** GET に返す状態コード */
     private volatile int get_status = 404;
+    /** GET が 200 のときの本文の stale（だれも参加しないまま放置されたゲームか） */
+    private volatile boolean get_stale = false;
     /** null でなければ、GET はこれが開くまで答えない */
     private volatile CountDownLatch get_release;
     /** GET が届いたら開く */
@@ -129,7 +131,9 @@ class ClientManagementCommunicationGameRecoveryTest {
                 }
             }
             status = get_status;
-            body = status == 200 ? "{\"roomCode\":\"x\",\"state\":\"PLAYING\"}" : "{\"error\":\"ゲームがありません\"}";
+            body = status == 200
+                    ? "{\"roomCode\":\"x\",\"state\":\"PLAYING\",\"gameCount\":0,\"connected\":0,\"stale\":" + get_stale + "}"
+                    : "{\"error\":\"ゲームがありません\"}";
         } else if (path.endsWith("/cancel")) {
             status = 204;
             body = null;
@@ -211,8 +215,8 @@ class ClientManagementCommunicationGameRecoveryTest {
     }
 
     @Test
-    @DisplayName("ゲーム中で開始_Appにつながらなければ待機中に戻り全員にGAME_START_FAILEDが1通ずつ届く")
-    void returnsToWaitingWhenAppUnreachable() throws IOException {
+    @DisplayName("ゲーム中で開始_Appにつながらなければ決めつけずルームはそのままでホストだけにSTART_FAILEDが届く")
+    void keepsRoomWhenAppUnreachable() throws IOException {
         int closed_port;
         try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closed_port = socket.getLocalPort();
@@ -222,11 +226,45 @@ class ClientManagementCommunicationGameRecoveryTest {
 
         comm.onStartGame(host);
 
-        for (LoginUser u : List.of(host, m1, m2, m3)) {
-            assertEquals(List.of("GAME_START_FAILED"), typesTo(u), u.getUserName());
+        assertEquals(List.of("START_FAILED"), typesTo(host));
+        assertEquals(RoomControl.IN_GAME, dataOf(comm.messagesTo(host).get(0)).get("result").getAsString());
+        for (LoginUser u : List.of(m1, m2, m3)) {
+            assertEquals(List.of(), comm.messagesTo(u), u.getUserName());
         }
-        assertFalse(room.isInGame());
-        assertEquals(RoomState.WAITING, room.getState());
+        assertTrue(room.isInGame()); // 動いているゲームを巻き戻さない
+    }
+
+    @Test
+    @DisplayName("ゲーム中で開始_Appのゲームが放置されていれば待機中に戻して開始し直し全員にGAME_STARTEDが届く")
+    void restartsWhenAppGameIsStale() {
+        Room room = roomLeftInGame(m1, m2, m3);
+        get_status = 200;
+        get_stale = true;
+
+        comm.onStartGame(host);
+
+        String pw = room.getPassword();
+        assertEquals(List.of("GET /app/api/games/" + pw, "POST /app/api/games"), requestList());
+        for (LoginUser u : List.of(host, m1, m2, m3)) {
+            assertEquals(List.of("GAME_STARTED"), typesTo(u), u.getUserName());
+        }
+        assertTrue(room.isInGame());
+    }
+
+    @Test
+    @DisplayName("ゲーム中で開始_Appのゲームが放置されていなければ何も届かずゲーム中のまま")
+    void doesNothingWhenAppGameIsNotStale() {
+        Room room = roomLeftInGame(m1, m2, m3);
+        get_status = 200;
+        get_stale = false;
+
+        comm.onStartGame(host);
+
+        assertEquals(List.of("GET /app/api/games/" + room.getPassword()), requestList());
+        for (LoginUser u : List.of(host, m1, m2, m3)) {
+            assertEquals(List.of(), comm.messagesTo(u), u.getUserName());
+        }
+        assertTrue(room.isInGame());
     }
 
     @Test

@@ -33,11 +33,11 @@ import java.util.Random;
  *          "members":[{"userName":"taro","gameToken":"xxx"},{"userName":"hanako","gameToken":"yyy"}, ...4人]}
  *        （各メンバーに固有の gameToken が必要。JOIN 時に照合する）
  *   応答: 201 {"roomCode":"123456","wsUrl":"ws://(アドレス):8081/app/game"}
- *         400 入力が正しくない ／ 409 同じ合言葉のゲームが実行中
+ *         400 入力が正しくない ／ 409 同じ合言葉のゲームが実行中（だれも参加しないまま放置されたゲームなら、片づけて作り直す）
  *   → クライアント管理サーバは wsUrl を4人に知らせ、各クライアントが接続して JOIN を送る
  *
  * GET http://(アドレス):8081/app/api/games/{room_code}
- *   応答: 200 {"roomCode":"123456","state":"PLAYING","gameCount":1,"connected":4} ／ 404 該当なし
+ *   応答: 200 {"roomCode":"123456","state":"PLAYING","gameCount":1,"connected":4,"stale":false} ／ 404 該当なし
  */
 @RestController
 @Profile("app")
@@ -98,8 +98,14 @@ public class GameApiController {
         GameControl game_control = new GameControl(room_code, host, names, game_tokens,
                 new LobbyApiClient(lobby_url), new Random(), time_limit);
         if (!GameRegistry.register(room_code, game_control)) {
-            game_control.getTimeControl().shutdown();
-            return error(HttpStatus.CONFLICT, "同じ合言葉のゲームが実行中です");
+            // だれも参加しないまま残っている放置されたゲームなら、片づけて作り直す
+            GameControl existing = GameRegistry.find(room_code).orElse(null);
+            boolean replaced = existing != null && existing.discardIfStale()
+                    && GameRegistry.register(room_code, game_control);
+            if (!replaced) {
+                game_control.getTimeControl().shutdown();
+                return error(HttpStatus.CONFLICT, "同じ合言葉のゲームが実行中です");
+            }
         }
 
         JsonObject res = new JsonObject();
@@ -119,6 +125,8 @@ public class GameApiController {
         res.addProperty("state", gc.getGame().getState().name());
         res.addProperty("gameCount", gc.getGame().getGameCount());
         res.addProperty("connected", gc.getConnections().size());
+        // だれも参加しないまま放置されたゲームか（クライアント管理サーバが、開始し直してよいかを決めるのに使う）
+        res.addProperty("stale", gc.isStale());
         return ResponseEntity.ok().contentType(JSON_UTF8).body(res.toString());
     }
 

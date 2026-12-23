@@ -4,6 +4,7 @@ import jp.ac.shibaura_it.application.control.GameControl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.util.List;
 import java.util.Map;
@@ -66,5 +67,74 @@ class GameApiControllerTest {
                         .getStatusCode());
         assertTrue(GameRegistry.find(ROOM_CODE).isPresent());
         game.getTimeControl().shutdown();
+    }
+
+    private static final List<String> NAMES = List.of("taro", "hanako", "jiro", "saburo");
+
+    private static String createBody() {
+        StringBuilder members = new StringBuilder();
+        for (String name : NAMES) {
+            if (members.length() > 0) {
+                members.append(',');
+            }
+            // トークンは 43 文字の英数字・_・-
+            String token = (name + "_".repeat(43)).substring(0, 43);
+            members.append("{\"userName\":\"").append(name).append("\",\"gameToken\":\"").append(token).append("\"}");
+        }
+        return "{\"roomCode\":\"" + ROOM_CODE + "\",\"host\":\"taro\",\"members\":[" + members + "]}";
+    }
+
+    /** 作ってから長い時間がたった（だれも接続していない）ゲーム。実際に60秒待たなくて済むように、作成時刻を書き換える */
+    private static GameControl staleGame() {
+        GameControl game = new GameControl(ROOM_CODE, "taro", NAMES, TOKENS, null, new Random(1), 0);
+        try {
+            java.lang.reflect.Field created = GameControl.class.getDeclaredField("created_nanos");
+            created.setAccessible(true);
+            created.setLong(game, System.nanoTime()
+                    - java.util.concurrent.TimeUnit.SECONDS.toNanos(GameControl.STALE_AFTER_SECONDS + 1));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+        assertTrue(game.isStale());
+        return game;
+    }
+
+    @Test
+    void createGame_replacesStaleGameWithSameRoomCode() {
+        GameControl stale = staleGame();
+        assertTrue(GameRegistry.register(ROOM_CODE, stale));
+
+        var response = new GameApiController().createGame(createBody(), new MockHttpServletRequest());
+
+        assertEquals(HttpStatus.CREATED, response.getStatusCode());
+        GameControl current = GameRegistry.find(ROOM_CODE).orElseThrow();
+        assertFalse(current == stale);
+        current.getTimeControl().shutdown();
+    }
+
+    @Test
+    void createGame_conflictsWithGameThatIsNotStale() {
+        GameControl active = new GameControl(ROOM_CODE, "taro", NAMES, TOKENS, null, new Random(1), 0);
+        assertTrue(GameRegistry.register(ROOM_CODE, active));
+
+        var response = new GameApiController().createGame(createBody(), new MockHttpServletRequest());
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertTrue(GameRegistry.find(ROOM_CODE).orElseThrow() == active);
+        active.getTimeControl().shutdown();
+    }
+
+    @Test
+    void getGame_reportsWhetherTheGameIsStale() {
+        GameControl fresh = new GameControl(ROOM_CODE, "taro", NAMES, TOKENS, null, new Random(1), 0);
+        assertTrue(GameRegistry.register(ROOM_CODE, fresh));
+        assertTrue(new GameApiController().getGame(ROOM_CODE).getBody().contains("\"stale\":false"));
+        GameRegistry.clear();
+        fresh.getTimeControl().shutdown();
+
+        GameControl stale = staleGame();
+        assertTrue(GameRegistry.register(ROOM_CODE, stale));
+        assertTrue(new GameApiController().getGame(ROOM_CODE).getBody().contains("\"stale\":true"));
+        stale.getTimeControl().shutdown();
     }
 }
