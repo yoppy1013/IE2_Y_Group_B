@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 import java.util.StringJoiner;
 
 /**
@@ -79,8 +80,13 @@ public final class GameControl {
         }
     }
 
+    /** 誰も接続しないまま、この秒数がたったゲームは、放置されたものとして扱う（{@link #isStale()}） */
+    public static final long STALE_AFTER_SECONDS = 60;
+
     private final Game game;
     private Player current_player;
+    /** このゲームを作った時刻（{@link System#nanoTime()} の値。差だけに意味がある） */
+    private final long created_nanos = System.nanoTime();
 
     private final RoleControl role_control;
     private final JudgeControl judge_control;
@@ -185,6 +191,38 @@ public final class GameControl {
                 || expected == null || !expected.equals(game_token)
                 || game.getGameCount() != 0 || !connections.isEmpty()
                 || !GameRegistry.remove(game.getRoomCode(), this)) {
+            return false;
+        }
+        time_control.shutdown();
+        closeAll();
+        return true;
+    }
+
+    /**
+     * 放置されたゲームか（作ってから {@value #STALE_AFTER_SECONDS} 秒以上、だれも接続せず、1戦も始まっていない）。
+     * クライアントが接続先に届かないなどで、だれも参加しないまま一覧に残ったゲームを見分けるために使う。
+     */
+    public synchronized boolean isStale() {
+        return isStale(System.nanoTime());
+    }
+
+    synchronized boolean isStale(long now_nanos) {
+        return game.getGameCount() == 0 && connections.isEmpty()
+                && now_nanos - created_nanos >= TimeUnit.SECONDS.toNanos(STALE_AFTER_SECONDS);
+    }
+
+    /** このゲームを作った時刻（テスト用。{@link System#nanoTime()} の値） */
+    long getCreatedNanos() {
+        return created_nanos;
+    }
+
+    /**
+     * 放置されたゲームなら破棄して、ゲームの一覧から取り除く。
+     *
+     * @return 破棄したら true。放置されていなければ false（何もしない）
+     */
+    public synchronized boolean discardIfStale() {
+        if (!isStale()) {
             return false;
         }
         time_control.shutdown();

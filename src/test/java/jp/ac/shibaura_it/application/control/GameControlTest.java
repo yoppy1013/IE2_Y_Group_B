@@ -440,4 +440,31 @@ class GameControlTest {
         assertAbilityKeptAfterTimeout(cur, null, List.copyOf(cur.getHand().subList(0, cur.getHandCount() / 2)));
     }
 
+
+    @Test
+    void isStale_onlyAfterTheLimitWithNobodyConnected() {
+        long created = gc.getCreatedNanos();
+        long limit = java.util.concurrent.TimeUnit.SECONDS.toNanos(GameControl.STALE_AFTER_SECONDS);
+
+        assertFalse(gc.isStale());
+        assertFalse(gc.isStale(created + limit - 1));
+        assertTrue(gc.isStale(created + limit));
+    }
+
+    @Test
+    void isStale_falseOnceSomeoneHasJoined() {
+        long late = gc.getCreatedNanos()
+                + java.util.concurrent.TimeUnit.SECONDS.toNanos(GameControl.STALE_AFTER_SECONDS * 10);
+        assertTrue(gc.isStale(late));
+
+        assertNull(gc.join("taro", token("taro"), new AppCommunication()));
+
+        assertFalse(gc.isStale(late));
+    }
+
+    @Test
+    void discardIfStale_keepsFreshGameInRegistry() {
+        assertFalse(gc.discardIfStale());
+        assertTrue(GameRegistry.find("123456").isPresent());
+    }
 }

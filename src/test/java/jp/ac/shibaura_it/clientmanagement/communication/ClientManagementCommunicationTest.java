@@ -274,6 +274,30 @@ class ClientManagementCommunicationTest {
     }
 
     @Test
+    @DisplayName("receiveMessage_処理の例外を知らせるERRORを送れなくても例外を外に出さず接続を切らない")
+    void receiveMessageDoesNotThrowWhenErrorCannotBeSent() throws Exception {
+        assertTrue(login_user_list.add(new LoginUser("alice", "s1")));
+        RoomControl room_control = mock(RoomControl.class);
+        when(room_control.createRoom(any())).thenThrow(new IllegalStateException("テスト用の例外"));
+        comm.setRoomControl(room_control);
+        for (Exception failure : List.of(new IOException("送信失敗"), new IllegalArgumentException("想定外の送信失敗"))) {
+            WebSocketSession session = mock(WebSocketSession.class);
+            when(session.getId()).thenReturn("s1");
+            when(session.isOpen()).thenReturn(true);
+            doAnswer(invocation -> {
+                throw failure;
+            }).when(session).sendMessage(any());
+            comm.afterConnectionEstablished(session);
+
+            assertDoesNotThrow(() -> comm.receiveMessage("s1", "{\"type\":\"CREATE_ROOM\"}"));
+
+            verify(session).sendMessage(any());
+            verify(session, never()).close(any());
+            verify(session, never()).close();
+        }
+    }
+
+    @Test
     @DisplayName("GET_RESULTS_保存済みの役職を履歴に含める")
     void getResultsIncludesSavedRole() {
         ResultControl result_control = mock(ResultControl.class);
