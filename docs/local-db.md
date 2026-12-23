@@ -7,13 +7,13 @@
 1. Docker Desktop を入れて起動します。
 2. リポジトリの直下で `docker compose up -d`
    - 初回だけ、`schema.sql` が自動で実行されて表ができます。
-3. クライアント管理サーバを起動します（PowerShell の例）。
+3. クライアント管理サーバを、プロファイル `local` 付きで起動します。
    ```
-   $env:CM_DB_PASSWORD="local-dev"
-   mvn spring-boot:run -Pclientmanagement "-Dspring-boot.run.arguments=--cm.db.url=jdbc:mysql://localhost:13306/db_group_b"
+   mvn spring-boot:run -Pclientmanagement "-Dspring-boot.run.arguments=--spring.profiles.active=local"
    ```
-   - IntelliJ の実行構成なら、環境変数に `CM_DB_PASSWORD=local-dev`、
-     プログラム引数に `--cm.db.url=jdbc:mysql://localhost:13306/db_group_b` を入れます。
+   - IntelliJ の実行構成なら、プログラム引数に `--spring.profiles.active=local` を入れるだけです。
+   - `local` は `application-local.properties` で、接続先を `localhost:13306`（ユーザ `group_b`、パスワード `local-dev`）にします。
+   - **`local` を付けなければ、これまでどおり班の MySQL に向きます。** 環境変数 `CM_DB_PASSWORD` も、URL の指定も、いりません。
 4. 止めるとき：`docker compose down`（データも消すなら `docker compose down -v`）
 
 ## B. Docker を使わない（MySQL を直接入れる）
@@ -26,7 +26,7 @@
 
    SOURCE src/main/resources/db/schema.sql;
    ```
-3. 起動は A の 3 と同じです。URL は `jdbc:mysql://localhost:3306/db_group_b` にします。
+3. 起動は A の 3 と同じです。ポートが 3306 なので、`--cm.db.url=jdbc:mysql://localhost:3306/db_group_b` も付けます。
 
 ## 確認
 - 起動時に「DB に接続できません」で落ちなければ成功です。
