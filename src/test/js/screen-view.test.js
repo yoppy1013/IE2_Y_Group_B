@@ -81,6 +81,23 @@ function state(overrides = {}) {
     };
 }
 
+test("pass is enabled only on the player's turn when the field has cards", () => {
+    const { battle_view: view, document } = loadView();
+    const pass = document.getElementById("pass-button");
+    view.reset("alice");
+    assert.equal(pass.disabled, true);
+    view.renderState(state());
+    assert.equal(pass.disabled, true);
+    view.renderState(state({ field: { cards: ["S3"] } }));
+    assert.equal(pass.disabled, false);
+    view.renderState(state({ field: { cards: ["S3"] }, currentPlayer: "bob" }));
+    assert.equal(pass.disabled, true);
+    view.renderState(state({ field: { cards: ["S3"] }, select: { message: "選択" } }));
+    assert.equal(pass.disabled, true);
+    view.renderState(state({ field: {} }));
+    assert.equal(pass.disabled, true);
+});
+
 test("duplicate hand cards are independent accessible buttons and preserve multiplicity", () => {
     const { battle_view: view, document } = loadView();
     view.renderState(state());
