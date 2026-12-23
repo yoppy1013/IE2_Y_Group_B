@@ -240,7 +240,7 @@ const battle_view = {
         document.getElementById("revolution-badge").hidden = !state.revolution;
 
         // 自分
-        setText("my-name", state.myName);
+        setText("my-name", `${state.myName}（手札 ${state.myHand?.length ?? "?"}枚）`);
         const role_badge = document.getElementById("my-role");
         role_badge.textContent = state.myRole ? `役職${state.myRole}` : "役職 ?";
         role_badge.title = state.myRoleDescription || "";
