@@ -81,6 +81,29 @@ function state(overrides = {}) {
     };
 }
 
+test("the discard selection is unique and contained in the role B area", () => {
+    const html = fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/index.html"), "utf8");
+    assert.equal((html.match(/id="discard-cards"/g) || []).length, 1);
+    assert.match(html, /id="discard-area" hidden>[\s\S]*?id="discard-cards"/);
+});
+
+test("selection button text follows the selection type rather than its message", () => {
+    const { battle_view: view, document } = loadView();
+    const button = document.getElementById("play-button");
+    view.renderState(state({ select: { type: "TEN_DISCARD", message: "カードを選択" } }));
+    assert.equal(button.textContent, "選んだカードを捨てる");
+    assert.equal(button.disabled, false);
+    view.renderState(state({ select: { type: "SEVEN_PASS", message: "捨て札ではなくカードを渡す" } }));
+    assert.equal(button.textContent, "選んだカードを渡す");
+    view.renderState(state({ select: { type: "EXCHANGE", message: "" } }));
+    assert.equal(button.textContent, "選んだカードを渡す");
+    view.renderState(state());
+    assert.equal(button.textContent, "出す");
+    assert.equal(button.disabled, false);
+    view.renderState(state({ currentPlayer: "bob" }));
+    assert.equal(button.disabled, true);
+});
+
 test("duplicate hand cards are independent accessible buttons and preserve multiplicity", () => {
     const { battle_view: view, document } = loadView();
     view.renderState(state());

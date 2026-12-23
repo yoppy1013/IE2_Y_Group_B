@@ -349,9 +349,8 @@ const battle_view = {
         const is_playing = !!state && state.state === "PLAYING";
         const is_my_turn = is_playing && state.currentPlayer === state.myName && !state.select;
         const play_button = document.getElementById("play-button");
-        const select_message = state?.select?.message || "";
         if (state && state.select) {
-            play_button.textContent = select_message.includes("捨て")
+            play_button.textContent = state.select.type === "TEN_DISCARD"
                 ? "選んだカードを捨てる"
                 : "選んだカードを渡す";
         } else {
