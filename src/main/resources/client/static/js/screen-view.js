@@ -308,14 +308,17 @@ const battle_view = {
     syncCountdown(state) {
         this.stopCountdown();
         const active = state.state === "PLAYING" && !state.waitingContinue;
-        const seconds = state.remainingTime;
-        const timed = active && Number.isFinite(seconds) && state.timeLimit > 0;
+        // remainingMillis（実際の残り）があればそれを使う。remainingTime は1秒単位なので最大1秒多く見える
+        const millis = Number.isFinite(state.remainingMillis)
+            ? state.remainingMillis
+            : state.remainingTime * 1000;
+        const timed = active && Number.isFinite(millis) && state.timeLimit > 0;
         const message = state.select ? state.select.message : "";
         if (!timed) {
             setText("battle-sub-status", message);
             return;
         }
-        this.countdown_deadline = performance.now() + Math.max(0, seconds) * 1000;
+        this.countdown_deadline = performance.now() + Math.max(0, millis);
         const update = () => {
             const remaining = Math.max(0, Math.ceil((this.countdown_deadline - performance.now()) / 1000));
             setText("battle-sub-status", [message, `残り ${remaining} 秒`].filter(Boolean).join("　"));

@@ -690,7 +690,7 @@ public final class GameControl {
     /**
      * 本人向けの STATE を作る。
      * 例: {"type":"STATE","roomCode":"123456","gameCount":1,"state":"PLAYING","host":"taro",
-     *      "currentPlayer":"hanako","parent":"taro","revolution":false,"timeLimit":30,"remainingTime":30,
+     *      "currentPlayer":"hanako","parent":"taro","revolution":false,"timeLimit":30,"remainingTime":30,"remainingMillis":30000,
      *      "myName":"taro","myRole":"A","myHand":["S3","H5",...],
      *      "players":[{"userName":"taro","turnOrder":1,"role":"A","handCount":13,"passed":false,
      *                  "abilityUsed":false,"finished":false,"rank":null,"previousRank":null,"connected":true}, ...],
@@ -711,6 +711,8 @@ public final class GameControl {
         json.addProperty("revolution", game.isRevolution());
         json.addProperty("timeLimit", time_control.getTimeLimit());
         json.addProperty("remainingTime", time_control.getRemainingTime());
+        // 画面の残り時間の表示用（remainingTime は1秒単位で切り上がっているため、手番の途中で送ると最大1秒多く見える）
+        json.addProperty("remainingMillis", time_control.getRemainingMillis());
         json.addProperty("myName", me.getUserName());
         json.addProperty("myRole", me.getRole());
         json.addProperty("myRoleDescription", RoleControl.describe(me.getRole()));

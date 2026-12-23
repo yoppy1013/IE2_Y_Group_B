@@ -182,6 +182,19 @@ test("STATE updates preserve focus on hand and discard controls", () => {
     assert.equal(document.activeElement, document.getElementById("discard-cards").children[1]);
 });
 
+test("countdown prefers remainingMillis so a mid-turn STATE does not show extra time", () => {
+    const { battle_view: view, ScreenView, document, tick } = loadView();
+    ScreenView.showScreen("battle", { userName: "alice" });
+    // サーバは 10.7 秒経った時点で送った：remainingTime は 20 のままだが、実際の残りは 19.3 秒
+    view.renderState(state({ remainingTime: 20, remainingMillis: 19300 }));
+    assert.equal(document.getElementById("battle-sub-status").textContent, "残り 20 秒");
+    tick(300);
+    assert.equal(document.getElementById("battle-sub-status").textContent, "残り 19 秒");
+    tick(19000);
+    // サーバが時間切れにするのと同時に 0 秒になる（remainingTime だけだと、まだ「残り 1 秒」と出ていた）
+    assert.equal(document.getElementById("battle-sub-status").textContent, "残り 0 秒");
+});
+
 test("countdown uses elapsed time, resynchronizes on STATE, clamps to zero, and stops on screen exit", () => {
     const { battle_view: view, ScreenView, document, intervals, tick } = loadView();
     ScreenView.showScreen("battle", { userName: "alice" });
