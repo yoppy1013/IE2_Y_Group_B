@@ -83,7 +83,7 @@ public class EffectControl {
      *
      * @param player        能力を使う人
      * @param target        役職A の交換相手（他の役職では null）
-     * @param selected_cards 役職A・E は自分の手札から1枚、役職B は捨て札から1枚、C・D は空
+     * @param selected_cards 役職A は自分の手札から1枚、役職B は捨て札から1枚、C・D は空
      * @throws IllegalArgumentException 入力が正しくない、または能力を使える状況でない場合
      */
     public void applyRoleAbility(Player player, Player target, List<Card> selected_cards) {
@@ -97,7 +97,6 @@ public class EffectControl {
             case "B" -> roleB(player, selected);
             case "C" -> roleC(player);
             case "D" -> roleD(player);
-            case "E" -> roleE(player, selected);
             default -> throw new IllegalArgumentException("不明な役職です: " + role);
         };
     }
@@ -188,33 +187,6 @@ public class EffectControl {
         priv.put(player, seen.getUserName() + " の手札: " + hand);
         return new AbilityResult(player.getUserName() + " が役職Dの能力で " + seen.getUserName()
                 + " の手札を見ました", priv);
-    }
-
-    /** E：選んだ1枚より強いカードを、他の各プレイヤーが持っているかを知る */
-    private AbilityResult roleE(Player player, List<Card> selected) {
-        Card base = requireOne(selected, "基準にするカードを1枚選んでください");
-        if (!player.hasAll(List.of(base))) {
-            throw new IllegalArgumentException("手札にないカードです");
-        }
-        boolean rev = game.isRevolution();
-        int base_strength = JudgeControl.effectiveStrength(base, rev);
-        StringJoiner sj = new StringJoiner(" / ");
-        for (Player p : game.getPlayers()) {
-            if (p == player || p.isFinished()) {
-                continue;
-            }
-            boolean has = false;
-            for (Card c : p.getHand()) {
-                if (JudgeControl.effectiveStrength(c, rev) > base_strength) {
-                    has = true;
-                    break;
-                }
-            }
-            sj.add(p.getUserName() + ": " + (has ? "あり" : "なし"));
-        }
-        Map<Player, String> priv = new LinkedHashMap<>();
-        priv.put(player, base + " より強いカード → " + sj);
-        return new AbilityResult(player.getUserName() + " が役職Eの能力を使いました", priv);
     }
 
     private static Card requireOne(List<Card> selected, String message) {

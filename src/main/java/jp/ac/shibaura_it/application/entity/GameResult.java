@@ -14,7 +14,6 @@ import java.util.Map;
  * 1ゲーム分の結果（クラス図 GameResult）。
  *
  * results : ユーザ名 → 身分（上がった順に並ぶ）
- * roles   : ユーザ名 → 役職（"A"〜"D"）
  */
 public class GameResult {
 
@@ -24,7 +23,6 @@ public class GameResult {
     /** 何戦目の結果か */
     private final int game_count;
     private final Map<String, Rank> results = new LinkedHashMap<>();
-    private final Map<String, String> roles = new LinkedHashMap<>();
     private Date finished_at;
 
     public GameResult(String room_code, int game_count) {
@@ -32,14 +30,9 @@ public class GameResult {
         this.game_count = game_count;
     }
 
-    /**
-     * プレイヤーの身分と役職を記録する
-     *
-     * @param role 役職（"A"〜"D"）
-     */
-    public void addResult(Player player, Rank rank, String role) {
+    /** プレイヤーの身分を記録する */
+    public void addResult(Player player, Rank rank) {
         results.put(player.getUserName(), rank);
-        roles.put(player.getUserName(), role);
     }
 
     /**
@@ -53,19 +46,9 @@ public class GameResult {
     }
 
     /**
-     * ユーザの役職を返す。
-     *
-     * @param user_id ユーザ名
-     * @return 役職（記録がなければ null）
-     */
-    public String getRole(String user_id) {
-        return roles.get(user_id);
-    }
-
-    /**
      * 保存・送信用の JSON 文字列にする。
      * 例: {"roomCode":"123456","gameCount":1,"finishedAt":"2026-12-16 15:00:00",
-     *      "results":[{"userName":"taro","rank":"DAIHUGO","order":1,"role":"A"}, ...]}
+     *      "results":[{"userName":"taro","rank":"DAIHUGO","order":1}, ...]}
      */
     public String toRecord() {
         JsonObject json = new JsonObject();
@@ -79,7 +62,6 @@ public class GameResult {
             row.addProperty("userName", e.getKey());
             row.addProperty("rank", e.getValue().name());
             row.addProperty("order", e.getValue().ordinal() + 1);
-            row.addProperty("role", roles.get(e.getKey()));
             array.add(row);
         }
         json.add("results", array);
@@ -96,10 +78,6 @@ public class GameResult {
 
     public Map<String, Rank> getResults() {
         return Collections.unmodifiableMap(results);
-    }
-
-    public Map<String, String> getRoles() {
-        return Collections.unmodifiableMap(roles);
     }
 
     public Date getFinishedAt() {

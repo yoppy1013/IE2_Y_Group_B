@@ -34,8 +34,8 @@ public final class GameRegistry {
     }
 
     /** 指定した GameControl が登録されている場合だけ取り除く */
-    public static void remove(String room_code, GameControl game_control) {
-        GAMES.remove(room_code, game_control);
+    public static boolean remove(String room_code, GameControl game_control) {
+        return GAMES.remove(room_code, game_control);
     }
 
     public static int size() {

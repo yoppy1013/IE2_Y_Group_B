@@ -17,7 +17,8 @@ import java.util.Random;
  */
 public class RoleControl {
 
-    private final List<String> role_list = List.of("A", "B", "C", "D", "E");
+    /** 役職は4種類（4人に1つずつ、重複なしで割り振る。DB の game_results.role も A〜D） */
+    private final List<String> role_list = List.of("A", "B", "C", "D");
     private final Random random;
 
     public RoleControl(Random random) {
@@ -69,7 +70,6 @@ public class RoleControl {
             case "B" -> "このフェーズの捨て札から1枚を手札に加える";
             case "C" -> "手札の最弱カード1枚を、手札の最強カードと同じ数字にする";
             case "D" -> "ランダムな他プレイヤー1人の手札をすべて見る";
-            case "E" -> "選んだ1枚より強いカードを、他の各プレイヤーが持っているか分かる";
             default -> "";
         };
     }

@@ -1,0 +1,807 @@
+/* =====================================================================
+   画面の見た目
+   ===================================================================== */
+
+:root {
+    --felt: #14532d;
+    --felt-dark: #0b3a1f;
+    --felt-light: #1d6b3c;
+    --paper: #fdfaf2;
+    --ink: #1f2933;
+    --muted: #6b7280;
+    --gold: #d4a63a;
+    --gold-dark: #a87d1e;
+    --red: #b91c1c;
+    --blue: #1e40af;
+    --radius: 14px;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    height: 100%;
+}
+
+body {
+    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
+    color: var(--ink);
+    background: radial-gradient(ellipse at center, var(--felt-light) 0%, var(--felt) 55%, var(--felt-dark) 100%);
+    min-height: 100vh;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.screen {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 40px;
+    padding: 32px 16px;
+}
+
+/* ---------------- 部品 ---------------- */
+
+.panel {
+    background: var(--paper);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+    padding: 32px 40px;
+    width: min(440px, 100%);
+}
+
+.panel h2 {
+    margin: 0 0 24px;
+    font-size: 24px;
+    text-align: center;
+    letter-spacing: 0.08em;
+}
+
+.panel h3 {
+    margin: 28px 0 8px;
+    font-size: 16px;
+}
+
+label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 16px;
+    font-size: 14px;
+    font-weight: bold;
+}
+
+input[type="text"], input[type="password"] {
+    font: inherit;
+    font-weight: normal;
+    font-size: 16px;
+    padding: 10px 12px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+}
+
+input:focus {
+    outline: none;
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212, 166, 58, 0.25);
+}
+
+.button {
+    font: inherit;
+    font-size: 16px;
+    font-weight: bold;
+    padding: 12px 24px;
+    min-width: 120px;
+    border-radius: 999px;
+    border: 2px solid var(--felt);
+    background: #fff;
+    color: var(--felt);
+    cursor: pointer;
+    transition: transform 0.08s, box-shadow 0.15s, background 0.15s;
+}
+
+.button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
+.button:active:not(:disabled) {
+    transform: translateY(1px);
+}
+
+.button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.button.primary {
+    background: linear-gradient(180deg, #e6bb4f, var(--gold));
+    border-color: var(--gold-dark);
+    color: #3b2a05;
+}
+
+.button.subtle {
+    border-color: #cbd5e1;
+    color: var(--muted);
+}
+
+.button.ability {
+    border-color: #6d28d9;
+    color: #6d28d9;
+}
+
+.button.small {
+    font-size: 13px;
+    padding: 6px 14px;
+    min-width: 0;
+}
+
+.button-column {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: min(280px, 100%);
+    margin: 0 auto;
+}
+
+.button-row {
+    display: flex;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 20px;
+    flex-wrap: wrap;
+}
+
+.hint {
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    margin: 4px 0 0;
+}
+
+.link-row {
+    text-align: center;
+    font-size: 14px;
+    margin: 20px 0 0;
+}
+
+.link-row a {
+    color: var(--felt);
+    font-weight: bold;
+}
+
+/* お知らせ */
+.notice {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    padding: 12px 24px;
+    border-radius: 10px;
+    font-weight: bold;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    max-width: min(640px, 90vw);
+    text-align: center;
+}
+
+.notice.info {
+    background: #ecfdf5;
+    color: #065f46;
+    border: 2px solid #34d399;
+}
+
+.notice.error {
+    background: #fef2f2;
+    color: var(--red);
+    border: 2px solid #f87171;
+}
+
+/* ---------------- スタート画面 ---------------- */
+
+.title-block {
+    text-align: center;
+    color: #fff;
+}
+
+.title-suits {
+    font-size: 28px;
+    letter-spacing: 0.5em;
+    color: var(--gold);
+    margin-left: 0.5em;
+}
+
+.game-title {
+    font-size: 96px;
+    margin: 8px 0;
+    letter-spacing: 0.15em;
+    margin-right: -0.15em;
+    text-shadow: 0 4px 0 var(--gold-dark), 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.game-subtitle {
+    margin: 0;
+    font-size: 18px;
+    opacity: 0.85;
+}
+
+/* ---------------- メインメニュー ---------------- */
+
+.welcome {
+    text-align: center;
+    color: var(--muted);
+    margin: 0 0 4px;
+}
+
+/* ---------------- ルーム待機画面 ---------------- */
+
+.room-id-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: var(--felt);
+    color: #fff;
+    border-radius: 10px;
+    padding: 12px;
+}
+
+.room-id-label {
+    font-size: 12px;
+    opacity: 0.8;
+}
+
+.room-id {
+    font-size: 40px;
+    font-weight: bold;
+    letter-spacing: 0.2em;
+    margin-right: -0.2em;
+    font-family: "Consolas", "Menlo", monospace;
+    color: var(--gold);
+}
+
+.room-count {
+    text-align: center;
+    font-weight: bold;
+    margin: 16px 0 8px;
+}
+
+.seat-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.seat-item {
+    border: 2px solid var(--felt);
+    border-radius: 10px;
+    padding: 14px 10px;
+    text-align: center;
+    font-weight: bold;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+#room-wait-text {
+    margin-top: 14px;
+}
+
+.seat-item.empty {
+    border-style: dashed;
+    border-color: #cbd5e1;
+    color: #9ca3af;
+    font-weight: normal;
+}
+
+.host-badge, .you-badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.host-badge {
+    background: var(--gold);
+    color: #3b2a05;
+}
+
+.you-badge {
+    background: var(--felt);
+    color: #fff;
+}
+
+/* ---------------- 戦績画面 ---------------- */
+
+.stats-panel {
+    width: min(640px, 100%);
+}
+
+.stats-summary {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+
+.stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: #f3f4f6;
+    border-radius: 10px;
+    padding: 14px 6px;
+}
+
+.stat-value {
+    font-size: 30px;
+    font-weight: bold;
+    color: var(--felt);
+}
+
+.stat-label {
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+}
+
+.rank-counts {
+    margin-top: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.rank-row {
+    display: grid;
+    grid-template-columns: 70px 1fr 50px;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+}
+
+.rank-name {
+    font-weight: bold;
+}
+
+.rank-bar {
+    height: 14px;
+    background: #e5e7eb;
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.rank-bar span {
+    display: block;
+    height: 100%;
+    background: var(--felt);
+    border-radius: 999px;
+}
+
+.rank-row.rank-1 .rank-bar span {
+    background: var(--gold);
+}
+
+.rank-count {
+    text-align: right;
+}
+
+.recent-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.recent-table th, .recent-table td {
+    padding: 8px 6px;
+    border-bottom: 1px solid #e5e7eb;
+    text-align: left;
+}
+
+.recent-table th {
+    color: var(--muted);
+    font-weight: normal;
+}
+
+.empty-cell {
+    text-align: center !important;
+    color: var(--muted);
+}
+
+/* ---------------- ゲーム画面 ---------------- */
+
+.screen.battle {
+    justify-content: flex-start;
+    gap: 16px;
+}
+
+.table {
+    width: min(1100px, 100%);
+    min-height: 620px;
+    display: grid;
+    grid-template-columns: 200px 1fr 200px;
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+        ".    top   ."
+        "left field right"
+        "me   me    me";
+    gap: 16px;
+}
+
+.seat {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    border-radius: var(--radius);
+    color: #fff;
+    padding: 12px 14px;
+    align-self: center;
+    text-align: center;
+}
+
+.seat.empty {
+    visibility: hidden;
+}
+
+.seat-top {
+    grid-area: top;
+    justify-self: center;
+    min-width: 220px;
+}
+
+.seat-left {
+    grid-area: left;
+}
+
+.seat-right {
+    grid-area: right;
+}
+
+.seat-name {
+    font-weight: bold;
+    font-size: 17px;
+    margin-bottom: 6px;
+}
+
+.seat-detail {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    font-size: 12px;
+    align-items: center;
+}
+
+.card-backs {
+    display: flex;
+    justify-content: center;
+    margin-top: 10px;
+}
+
+.card-backs span {
+    width: 26px;
+    height: 38px;
+    border-radius: 4px;
+    border: 2px solid #fff;
+    background: repeating-linear-gradient(45deg, var(--blue), var(--blue) 3px, #1e3a8a 3px, #1e3a8a 6px);
+    margin-left: -10px;
+}
+
+.card-backs span:first-child {
+    margin-left: 0;
+}
+
+.field {
+    grid-area: field;
+    border: 3px dashed rgba(255, 255, 255, 0.3);
+    border-radius: 999px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 260px;
+    color: #fff;
+}
+
+.field-label {
+    font-size: 14px;
+    opacity: 0.6;
+    letter-spacing: 0.3em;
+}
+
+.battle-status {
+    margin: 12px 0 0;
+    font-weight: bold;
+    text-align: center;
+}
+
+.my-area {
+    grid-area: me;
+    background: rgba(0, 0, 0, 0.25);
+    border-radius: var(--radius);
+    padding: 14px 18px 18px;
+}
+
+.my-info {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    color: #fff;
+    margin-bottom: 10px;
+}
+
+.my-name {
+    font-weight: bold;
+    font-size: 18px;
+}
+
+.role-badge {
+    background: #7c3aed;
+    color: #fff;
+    font-size: 13px;
+    font-weight: bold;
+    padding: 3px 12px;
+    border-radius: 999px;
+}
+
+.role-badge.small {
+    font-size: 11px;
+    padding: 2px 8px;
+}
+
+.card-count {
+    opacity: 0.85;
+}
+
+.card-row {
+    display: flex;
+    justify-content: center;
+    min-height: 120px;
+    align-items: center;
+}
+
+.card-row.hand {
+    flex-wrap: nowrap;
+}
+
+.card {
+    width: 72px;
+    height: 104px;
+    border-radius: 8px;
+    background: #fff;
+    border: 1.5px solid #9ca3af;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.3);
+    margin-left: -18px;
+    flex-shrink: 0;
+}
+
+.card:first-child {
+    margin-left: 0;
+}
+
+.card.back {
+    border: 3px solid #fff;
+    background: repeating-linear-gradient(45deg, var(--blue), var(--blue) 5px, #1e3a8a 5px, #1e3a8a 10px);
+}
+
+.log-panel {
+    width: min(1100px, 100%);
+    background: rgba(255, 255, 255, 0.92);
+    border-radius: 10px;
+    padding: 8px 14px 12px;
+    font-size: 13px;
+}
+
+.log-title {
+    color: var(--muted);
+    margin-bottom: 4px;
+}
+
+.battle-log {
+    height: 110px;
+    overflow-y: auto;
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
+
+.log-line.private {
+    color: #6d28d9;
+}
+
+/* 表向きのカード */
+.card.face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-weight: bold;
+    cursor: default;
+    user-select: none;
+    transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.card.face .card-number {
+    font-size: 22px;
+}
+
+.card.face .card-suit {
+    font-size: 26px;
+    line-height: 1;
+}
+
+.card.face.red {
+    color: var(--red);
+}
+
+.card.face.black {
+    color: #111827;
+}
+
+.card.face.joker {
+    color: #7c3aed;
+    background: linear-gradient(160deg, #fff, #ede9fe);
+}
+
+.card.face.joker .card-number {
+    font-size: 13px;
+    letter-spacing: 0.05em;
+}
+
+button.card.face {
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+}
+
+button.card.face:hover {
+    transform: translateY(-6px);
+}
+
+button.card.face.selected {
+    transform: translateY(-18px);
+    box-shadow: 0 0 0 3px var(--gold), 0 8px 16px rgba(0, 0, 0, 0.35);
+}
+
+button.card:focus-visible, .seat:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 4px;
+}
+
+#discard-cards {
+    flex-wrap: wrap;
+    padding-top: 20px;
+}
+
+.field .card-row {
+    min-height: 110px;
+}
+
+.field .card.face {
+    margin-left: 6px;
+}
+
+.field-last-player {
+    margin: 4px 0 0;
+    font-size: 12px;
+    opacity: 0.75;
+}
+
+.battle-sub-status {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: #fde68a;
+    text-align: center;
+}
+
+.revolution-badge {
+    background: var(--red);
+    color: #fff;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 11px;
+    letter-spacing: 0;
+    margin-left: 6px;
+}
+
+.my-role-description {
+    font-size: 12px;
+    opacity: 0.85;
+}
+
+/* 相手の席 */
+.seat {
+    cursor: pointer;
+    transition: box-shadow 0.15s, border-color 0.15s;
+}
+
+.seat.turn {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 3px rgba(212, 166, 58, 0.6);
+}
+
+.seat.target {
+    border-color: #a78bfa;
+    box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.7);
+}
+
+.seat.disconnected {
+    opacity: 0.5;
+}
+
+.seat-condition {
+    min-height: 18px;
+    margin-top: 4px;
+    font-size: 12px;
+    color: #fde68a;
+}
+
+/* ---------------- 結果画面 ---------------- */
+
+.result-panel {
+    width: min(520px, 100%);
+}
+
+.result-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.result-row {
+    display: grid;
+    grid-template-columns: 90px 1fr auto;
+    align-items: center;
+    gap: 12px;
+    height: 60px;
+    padding: 0 18px;
+    border-radius: 10px;
+    background: #f3f4f6;
+    border: 2px solid transparent;
+}
+
+.result-row.me {
+    border-color: var(--felt);
+}
+
+.result-title {
+    font-weight: bold;
+    font-size: 18px;
+}
+
+.result-name {
+    font-size: 17px;
+}
+
+.result-row.rank-1 {
+    background: linear-gradient(90deg, #fde68a, #fef3c7);
+}
+
+.result-row.rank-1 .result-title {
+    color: var(--gold-dark);
+}
+
+.result-row.rank-2 .result-title {
+    color: #64748b;
+}
+
+.result-row.rank-3 .result-title {
+    color: #92400e;
+}
+
+.result-row.rank-4 .result-title {
+    color: #6b7280;
+}
+
