@@ -1,7 +1,7 @@
 # ローカルの MySQL でクライアント管理サーバを動かす
 
 班の MySQL（VPN 必須）に入れないときや、DB の動きを手元で確かめたいときの手順です。
-表は `src/main/resources/db/schema.sql`（`users` / `games` / `game_results`）にあります。
+表は `src/main/resources/db/schema.sql`にあります。班の MySQL と同じ表（`01_create_tables.sql`）に、ルーム情報の列を足したものです。
 
 ## A. Docker を使う（簡単）
 1. Docker Desktop を入れて起動します。
@@ -23,7 +23,7 @@
    CREATE DATABASE db_group_b CHARACTER SET utf8mb4;
    CREATE USER 'group_b'@'localhost' IDENTIFIED BY 'local-dev';
    GRANT ALL ON db_group_b.* TO 'group_b'@'localhost';
-   USE db_group_b;
+
    SOURCE src/main/resources/db/schema.sql;
    ```
 3. 起動は A の 3 と同じです。URL は `jdbc:mysql://localhost:3306/db_group_b` にします。
