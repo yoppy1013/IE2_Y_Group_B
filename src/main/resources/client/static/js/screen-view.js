@@ -240,7 +240,7 @@ const battle_view = {
         document.getElementById("revolution-badge").hidden = !state.revolution;
 
         // 自分
-        setText("my-name", state.myName);
+        setText("my-name", `${state.myName}（手札 ${state.myHand?.length ?? "?"}枚）`);
         const role_badge = document.getElementById("my-role");
         role_badge.textContent = state.myRole ? `役職${state.myRole}` : "役職 ?";
         role_badge.title = state.myRoleDescription || "";
@@ -351,7 +351,7 @@ const battle_view = {
         const play_button = document.getElementById("play-button");
         play_button.textContent = state && state.select ? "選んだカードを渡す" : "出す";
         play_button.disabled = !(is_my_turn || (state && state.select));
-        document.getElementById("pass-button").disabled = !is_my_turn;
+        document.getElementById("pass-button").disabled = !is_my_turn || !(state.field?.cards || []).length;
         document.getElementById("ability-button").disabled = !(is_playing && me && !me.abilityUsed && !me.finished);
     },
 
