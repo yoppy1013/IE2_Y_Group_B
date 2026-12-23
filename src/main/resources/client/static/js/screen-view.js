@@ -15,6 +15,7 @@ const ScreenView = {
     /** 画面を切り替えて、data の内容を表示する */
     showScreen(screen_name, data) {
         battle_view.stopCountdown();
+        battle_view.endAbilityChoice();
         document.querySelectorAll(".screen").forEach((section) => {
             section.hidden = section.id !== `${screen_name}-screen`;
         });
@@ -171,6 +172,9 @@ const screen_updaters = {
             battle_view.renderState(data.state);
         } else if (data.kind === "notice") {
             addLogLine(data.text, data.is_private);
+            if (data.is_error) {
+                battle_view.allowAbilityRetry();
+            }
         }
     },
     result(data) {
@@ -195,11 +199,15 @@ const battle_view = {
     countdown_timer: null,
     countdown_deadline: null,
     target_name: null,           // 能力の相手（役職A）。相手の席を押して選ぶ
+    is_choosing_ability: false,  // 能力の選択中（「能力を発動」を押してから、決定してサーバに使えたと言われるまで）
+    is_ability_sent: false,      // 決定を送って、サーバの返事を待っている
 
     reset(my_name) {
         this.my_name = my_name;
         this.state = null;
         this.stopCountdown();
+        this.is_choosing_ability = false;
+        this.is_ability_sent = false;
         this.selected_indices.clear();
         this.selection_hand = [];
         this.discard_index = null;
@@ -219,10 +227,19 @@ const battle_view = {
     },
 
     renderState(state) {
-        this.state = state;
-        this.my_name = state.myName;
         const players = state.players || [];
         const me = players.find((player) => player.userName === state.myName);
+        this.is_ability_sent = false;
+        if (this.is_choosing_ability) {
+            if (me && me.abilityUsed) {
+                this.endAbilityChoice();
+            } else if (this.isTurnOver(state)) {
+                this.endAbilityChoice();
+                addLogLine("選んでいる途中で時間切れになったため、能力は発動していません", true);
+            }
+        }
+        this.state = state;
+        this.my_name = state.myName;
 
         // 自分の次の人から順に、左・上・右に座らせる
         const ordered = [...players].sort((x, y) => x.turnOrder - y.turnOrder);
@@ -249,9 +266,7 @@ const battle_view = {
             ? `${role_description} 交換するカードを ${state.myRoleDCount} 枚選んでください`
             : role_description);
         const hand = state.myHand || [];
-        if (hand.length !== this.selection_hand.length || hand.some((code, index) => code !== this.selection_hand[index])) {
-            this.selected_indices.clear();
-        }
+        this.selected_indices = new Set(carryOverSelection([...this.selected_indices], this.selection_hand, hand));
         this.selection_hand = [...hand];
         const hand_box = document.getElementById("my-hand");
         const focused_hand_index = [...hand_box.children].indexOf(document.activeElement);
@@ -265,6 +280,7 @@ const battle_view = {
                     this.selected_indices.add(index);
                 }
                 setCardSelected(card, this.selected_indices.has(index));
+                this.updateButtons();
             });
             return card;
         }));
@@ -273,9 +289,8 @@ const battle_view = {
         }
 
         const discard = field.discard || [];
-        if (discard.length !== this.selection_discard.length || discard.some((code, index) => code !== this.selection_discard[index])) {
-            this.discard_index = null;
-        }
+        const selected_discard = this.discard_index === null ? [] : [this.discard_index];
+        this.discard_index = carryOverSelection(selected_discard, this.selection_discard, discard)[0] ?? null;
         this.selection_discard = [...discard];
         document.getElementById("discard-area").hidden = state.myRole !== "B";
         const discard_box = document.getElementById("discard-cards");
@@ -286,6 +301,7 @@ const battle_view = {
             card.addEventListener("click", () => {
                 this.discard_index = this.discard_index === index ? null : index;
                 [...discard_box.children].forEach((item, position) => setCardSelected(item, position === this.discard_index));
+                this.updateButtons();
             });
             return card;
         }));
@@ -310,24 +326,43 @@ const battle_view = {
         const active = state.state === "PLAYING" && !state.waitingContinue;
         const seconds = state.remainingTime;
         const timed = active && Number.isFinite(seconds) && state.timeLimit > 0;
-        const message = state.select ? state.select.message : "";
         if (!timed) {
-            setText("battle-sub-status", message);
+            this.showSubStatus();
             return;
         }
         this.countdown_deadline = performance.now() + Math.max(0, seconds) * 1000;
         const update = () => {
-            const remaining = Math.max(0, Math.ceil((this.countdown_deadline - performance.now()) / 1000));
-            setText("battle-sub-status", [message, `残り ${remaining} 秒`].filter(Boolean).join("　"));
-            if (remaining === 0) {
-                this.stopCountdown();
+            if (this.showSubStatus() === 0) {
+                clearInterval(this.countdown_timer);    // 締切は残す（あとで文だけ変えても「残り 0 秒」と出すため）
+                this.countdown_timer = null;
             }
         };
         this.countdown_timer = setInterval(update, 250);
         update();
     },
 
+    /**
+     * 案内と残り時間を表示する。締切は変えないので、文だけを変えたいときにも呼べる。
+     *
+     * @returns {number | null} 残りの秒数（持ち時間が無いときは null）
+     */
+    showSubStatus() {
+        const state = this.state;
+        const message = this.is_choosing_ability ? this.abilityGuide()
+            : state && state.select ? state.select.message : "";
+        if (this.countdown_deadline === null) {
+            setText("battle-sub-status", message);
+            return null;
+        }
+        const remaining = Math.max(0, Math.ceil((this.countdown_deadline - performance.now()) / 1000));
+        setText("battle-sub-status", [message, `残り ${remaining} 秒`].filter(Boolean).join("　"));
+        return remaining;
+    },
+
     statusText(state) {
+        if (this.is_choosing_ability) {
+            return "能力の選択中です（まだ発動していません）";
+        }
         if (state.state === "WAITING") {
             return state.waitingContinue ? "ホストが続行するか終了するかを選んでいます…" : "他のプレイヤーの接続を待っています…";
         }
@@ -349,10 +384,143 @@ const battle_view = {
         const is_playing = !!state && state.state === "PLAYING";
         const is_my_turn = is_playing && state.currentPlayer === state.myName && !state.select;
         const play_button = document.getElementById("play-button");
+        const pass_button = document.getElementById("pass-button");
+        const ability_button = document.getElementById("ability-button");
+        if (this.is_choosing_ability) {
+            play_button.textContent = "決定";
+            play_button.disabled = !this.canDecideAbility();
+            pass_button.disabled = true;
+            ability_button.textContent = "能力をやめる";
+            ability_button.disabled = this.is_ability_sent;
+            return;
+        }
         play_button.textContent = state && state.select ? "選んだカードを渡す" : "出す";
         play_button.disabled = !(is_my_turn || (state && state.select));
-        document.getElementById("pass-button").disabled = !is_my_turn;
-        document.getElementById("ability-button").disabled = !(is_playing && me && !me.abilityUsed && !me.finished);
+        pass_button.disabled = !is_my_turn;
+        ability_button.textContent = "能力を発動";
+        ability_button.disabled = !(is_my_turn && me && !me.abilityUsed && !me.finished);
+    },
+
+    // ---- 能力の操作（UC106）：発動を押す → カードや相手を選ぶ → 決定 ----
+
+    /**
+     * 「能力を発動」が押された。選ぶものがある役職は、能力の選択中にする（まだサーバには送らない）。
+     *
+     * @returns {boolean} 選ぶものがなく、すぐサーバに送ってよいなら true
+     */
+    startAbility() {
+        const state = this.state;
+        if (!state) {
+            return false;
+        }
+        if (state.myRole === "B" && !this.selection_discard.length) {
+            const text = "捨て札がないため、能力を使えません";
+            ScreenView.showNotice(text, "error");
+            addLogLine(text, true);
+            return false;
+        }
+        const needs_choice = ["A", "B"].includes(state.myRole) || (state.myRole === "D" && state.myRoleDCount >= 1);
+        if (!needs_choice) {
+            return true;
+        }
+        this.is_choosing_ability = true;    // 前から選んでいたカードや相手は、そのまま使う
+        this.is_ability_sent = false;
+        this.refreshOperation();
+        return false;
+    },
+
+    /**
+     * 「決定」が押された。返事が届くまで、もう一度は送れないようにする。
+     *
+     * @returns {boolean} サーバに送ってよいなら true
+     */
+    decideAbility() {
+        if (!this.canDecideAbility()) {
+            return false;
+        }
+        this.is_ability_sent = true;
+        this.updateButtons();
+        return true;
+    },
+
+    /** 「能力をやめる」が押された。能力は使っていないまま、同じ手番の操作に戻る。 */
+    cancelAbility() {
+        if (!this.is_ability_sent) {
+            this.endAbilityChoice();
+        }
+    },
+
+    /** サーバに断られたとき、選択中のまま選び直せるようにする */
+    allowAbilityRetry() {
+        this.is_ability_sent = false;
+        this.updateButtons();
+    },
+
+    /** 能力の選択中を終えて通常の表示に戻し、選んでいたものをすべて外す */
+    endAbilityChoice() {
+        if (!this.is_choosing_ability) {
+            return;
+        }
+        this.is_choosing_ability = false;
+        this.is_ability_sent = false;
+        this.selected_indices.clear();
+        this.discard_index = null;
+        this.target_name = null;
+        ["my-hand", "discard-cards"].forEach((box_id) => {
+            [...document.getElementById(box_id).children].forEach((card) => setCardSelected(card, false));
+        });
+        this.showTarget();
+        this.refreshOperation();
+    },
+
+    /** 能力の選択中に入った・終わったときに、案内とボタンを直す（持ち時間の締切は変えない） */
+    refreshOperation() {
+        setText("battle-status", this.statusText(this.state));
+        this.showSubStatus();
+        this.updateButtons();
+    },
+
+    /** 決定を押せるか（選ぶものがそろっていて、返事待ちでない） */
+    canDecideAbility() {
+        if (!this.is_choosing_ability || this.is_ability_sent) {
+            return false;
+        }
+        const card_count = this.abilityCards().length;
+        switch (this.state.myRole) {
+            case "A":
+                return card_count === 1 && this.target_name !== null;
+            case "B":
+                return card_count === 1;
+            case "D":
+                return card_count === this.state.myRoleDCount;
+            default:
+                return false;
+        }
+    },
+
+    abilityGuide() {
+        switch (this.state.myRole) {
+            case "A":
+                return "渡すカードを1枚と、交換する相手の席を選んで「決定」を押してください";
+            case "B":
+                return "手札に加える捨て札を1枚選んで「決定」を押してください";
+            case "D":
+                return `交換に出すカードを ${this.state.myRoleDCount} 枚選んで「決定」を押してください`;
+            default:
+                return "";
+        }
+    },
+
+    /**
+     * 能力の選択中に届いた STATE で、選んでいた手番が終わっているか（＝時間切れになったか）。
+     * 最弱の8が自動で出たときや、パスで場が流れて自分が次の親になったときは手番が移らないので、手札や場も見る。
+     */
+    isTurnOver(new_state) {
+        const fieldOf = (state) => state.field || {};
+        return new_state.currentPlayer !== new_state.myName
+            || !!new_state.select
+            || !isSameCodes(this.selection_hand, new_state.myHand || [])
+            || !isSameCodes(fieldOf(this.state).cards || [], fieldOf(new_state).cards || []);
     },
 
     selectedCodes() {
@@ -368,6 +536,12 @@ const battle_view = {
 
     toggleTarget(player_name) {
         this.target_name = this.target_name === player_name ? null : player_name;
+        this.showTarget();
+        this.updateButtons();
+    },
+
+    /** 能力の相手に選んでいる席に印を付ける */
+    showTarget() {
         ["seat-left", "seat-top", "seat-right"].forEach((seat_id) => {
             const seat = document.getElementById(seat_id);
             const selected = seat.dataset.player === this.target_name;
@@ -463,6 +637,35 @@ function makeCard(code, selectable = false) {
     card.querySelector(".card-number").textContent = NUMBER_NAMES[number] || String(number);
     card.querySelector(".card-suit").textContent = SUIT_MARKS[suit] || suit;
     return card;
+}
+
+function isSameCodes(codes, other_codes) {
+    return codes.length === other_codes.length && codes.every((code, index) => code === other_codes[index]);
+}
+
+/**
+ * カードの並びが変わったとき、残っているカードの選択を引き継ぐ。
+ * カードが増減すると位置がずれるので、位置ではなくカードのコードで対応させる。
+ * 同じコードが複数あるとき（JK）は、減った枚数だけ選択を外す。
+ * 例：JK を1枚選んで出したとき、手札に残ったもう1枚の JK は選ばれた状態にしない。
+ *
+ * @param selected_indices 選んでいる位置（old_codes の中の位置）
+ * @param old_codes        変わる前のカードのコード
+ * @param new_codes        変わったあとのカードのコード
+ * @returns {number[]} 選んだままにする位置（new_codes の中の位置）
+ */
+function carryOverSelection(selected_indices, old_codes, new_codes) {
+    if (isSameCodes(old_codes, new_codes)) {
+        return [...selected_indices];
+    }
+    const positionsOf = (codes, code) => codes.flatMap((item, index) => item === code ? [index] : []);
+    const selected_codes = selected_indices.map((index) => old_codes[index]);
+    return [...new Set(selected_codes)].flatMap((code) => {
+        const new_positions = positionsOf(new_codes, code);
+        const lost_count = Math.max(0, positionsOf(old_codes, code).length - new_positions.length);
+        const selected_count = selected_codes.filter((item) => item === code).length;
+        return new_positions.slice(0, Math.max(0, selected_count - lost_count));
+    });
 }
 
 function setCardSelected(card, selected) {
