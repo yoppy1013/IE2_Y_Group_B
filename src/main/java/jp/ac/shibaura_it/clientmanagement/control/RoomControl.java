@@ -177,11 +177,13 @@ public class RoomControl {
 
     /**
      * ルームを解散する（UC006 Alt-2）。全員の参加中のルームを外し、ホスト以外に ROOM_DISSOLVED を送って、一覧から消す。
+     * ROOM_DISSOLVED の data は、合言葉と message（解散の理由。画面に出す文）。
      */
     public void dissolveRoom(Room room) {
         synchronized (room) {
             String message = clientCommunication.createMessage(ClientManagementCommunication.ROOM_DISSOLVED,
-                    Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword()));
+                    Map.of(ClientManagementCommunication.KEY_ROOM_PASSWORD, room.getPassword(),
+                            "message", "ホストが退出したため、ルームが解散されました。"));
             for (LoginUser member : room.getMembers()) {
                 if (member.getCurrentRoom() == room) {
                     member.setCurrentRoom(null);
