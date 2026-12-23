@@ -113,6 +113,27 @@ class EffectControlTest {
     }
 
     @Test
+    void 役職B_前フェーズの捨て札は拾えず場には残る() {
+        taro.setRole("B");
+        game.getField().place(cards("S8"), jiro);
+        game.getField().clear();
+        game.getField().discard(cards("S3"));
+
+        assertThrows(IllegalArgumentException.class, () -> effect.applyRoleAbility(taro, null, cards("S8")));
+        assertTrue(game.getField().getDiscardCard().contains(Card.fromCode("S8")));
+        effect.applyRoleAbility(taro, null, cards("S3"));
+        assertFalse(game.getField().getDiscardCard().contains(Card.fromCode("S3")));
+    }
+
+    @Test
+    void 次のゲームでは公開捨て札をリセットする() {
+        game.getField().discard(cards("S3"));
+        game.nextGame();
+        assertTrue(game.getField().getDiscardCard().isEmpty());
+        assertTrue(game.getField().getPhaseDiscardCard().isEmpty());
+    }
+
+    @Test
     void 役職C_最弱カードが最強カードと同じ数字になる() {
         taro.setRole("C");
         effect.applyRoleAbility(taro, null, List.of());

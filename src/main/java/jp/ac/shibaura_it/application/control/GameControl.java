@@ -694,7 +694,7 @@ public final class GameControl {
      *      "myName":"taro","myRole":"A","myHand":["S3","H5",...],
      *      "players":[{"userName":"taro","turnOrder":1,"role":"A","handCount":13,"passed":false,
      *                  "abilityUsed":false,"finished":false,"rank":null,"previousRank":null,"connected":true}, ...],
-     *      "field":{"cards":["D7"],"lastPlayer":"taro","discard":["S4"]},
+     *      "field":{"cards":["D7"],"lastPlayer":"taro","discard":["S4"],"pickableDiscard":["S4"]},
      *      "select":{"type":"SEVEN_PASS","count":1,"target":"hanako","message":"..."} または null,
      *      "waitingSelect":["taro"], "waitingContinue":false}
      */
@@ -740,6 +740,7 @@ public final class GameControl {
         f.add("cards", toJson(field.getLatest()));
         f.addProperty("lastPlayer", field.getLastPlayer() == null ? null : field.getLastPlayer().getUserName());
         f.add("discard", toJson(field.getDiscardCard()));
+        f.add("pickableDiscard", toJson(field.getPhaseDiscardCard()));
         json.add("field", f);
 
         Pending mine = findPending(me);
