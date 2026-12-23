@@ -358,8 +358,7 @@ class GameControlTest {
         assertEquals(next_count + 1, next.getHandCount());
         assertSame(next, gc.getCurrentPlayer());
     }
-
-    // ---- 能力の選択が足りないまま時間切れになったとき ----
+    // ---- 発動した能力は、そのあと時間切れになっても取り消されない ----
 
     /** 1人目にカードを1枚出させ、場にカードがある状態で role の人の手番にする */
     private Player turnOfRole(String role) {
@@ -382,97 +381,6 @@ class GameControlTest {
         action.add("cards", array);
         return action.toString();
     }
-
-    @Test
-    void 役職D_枚数が足りないまま時間切れになると_残りを弱い順に補って発動しパスする() {
-        Player cur = turnOfRole("D");
-        int count = cur.getHandCount() / 2;
-        int hand_count = cur.getHandCount();
-        Card chosen = cur.getStrongestCard();
-        List<Card> given = new ArrayList<>(cur.getHand().subList(0, count - 1));
-        given.add(chosen);
-        gc.handleAbilityAction(cur, ability(null, List.of(chosen)));
-        assertFalse(cur.isAbilityUsed()); // 時間切れまでは発動しない
-        assertTrue(last(comms.get(cur.getUserName()), "ERROR").get("message").getAsString().contains("自動で選んで発動"));
-
-        gc.getTimeControl().onTimeout();
-
-        assertTrue(cur.isAbilityUsed());
-        assertEquals(hand_count, cur.getHandCount());
-        for (Card c : given) {
-            assertFalse(cur.getHand().contains(c), c + " が手札に残っている");
-        }
-        assertTrue(gc.getGame().getPhase().hasPassed(cur));
-    }
-
-    @Test
-    void 役職A_相手を選ばずに時間切れになると_相手を自動で選んで発動する() {
-        Player cur = turnOfRole("A");
-        Card chosen = cur.getStrongestCard();
-        gc.handleAbilityAction(cur, ability(null, List.of(chosen)));
-        gc.getTimeControl().onTimeout();
-        assertTrue(cur.isAbilityUsed());
-        assertFalse(cur.getHand().contains(chosen));
-    }
-
-    @Test
-    void 役職A_選んだ相手は時間切れでも変わらない() {
-        Player cur = turnOfRole("A");
-        Player target = gc.getGame().getPlayers().get(3);
-        Card weakest = cur.getWeakestCard();
-        gc.handleAbilityAction(cur, ability(target.getUserName(), List.of()));
-        gc.getTimeControl().onTimeout();
-        assertTrue(cur.isAbilityUsed());
-        assertTrue(target.getHand().contains(weakest));
-    }
-
-    @Test
-    void 役職B_捨て札を選ばずに時間切れになると_一番強い捨て札をもらう() {
-        Player cur = turnOfRole("B");
-        Card weak = new Card(jp.ac.shibaura_it.application.entity.Suit.values()[0], 3);
-        Card strong = Card.joker();
-        gc.getGame().getField().discard(List.of(weak, strong));
-        long jokers = cur.getHand().stream().filter(Card::isJoker).count();
-        gc.handleAbilityAction(cur, ability(null, List.of()));
-        gc.getTimeControl().onTimeout();
-        assertTrue(cur.isAbilityUsed());
-        assertEquals(jokers + 1, cur.getHand().stream().filter(Card::isJoker).count());
-    }
-
-    @Test
-    void 能力を押していなければ_時間切れでも発動しない() {
-        Player cur = turnOfRole("D");
-        List<Card> before = List.copyOf(cur.getHand());
-        gc.getTimeControl().onTimeout();
-        assertFalse(cur.isAbilityUsed());
-        assertEquals(before, cur.getHand());
-    }
-
-    @Test
-    void 能力の要求は_手番が変わると消える() {
-        Player cur = turnOfRole("A");
-        gc.handleAbilityAction(cur, ability(null, List.of()));
-        while (!gc.getGame().getField().isEmpty()) {
-            gc.handlePass(gc.getCurrentPlayer()); // cur も含めて全員パスし、場を流す
-        }
-        Player first = gc.getCurrentPlayer();
-        Card plain = first.getHand().stream()
-                .filter(c -> !c.isJoker() && !List.of(7, 8, 10).contains(c.getNumber())).findFirst().orElseThrow();
-        assertTrue(gc.handlePlay(first, List.of(plain)));
-        assertSame(cur, gc.getCurrentPlayer()); // もう一度 cur の手番
-        gc.getTimeControl().onTimeout();
-        assertFalse(cur.isAbilityUsed());
-    }
-
-    @Test
-    void 自動で選べない能力のエラーには_自動発動の案内を付けない() {
-        Player cur = turnOfRole("B"); // 捨て札が1枚もない
-        gc.handleAbilityAction(cur, ability(null, List.of()));
-        assertFalse(last(comms.get(cur.getUserName()), "ERROR").get("message").getAsString().contains("自動で選んで"));
-        gc.getTimeControl().onTimeout();
-        assertFalse(cur.isAbilityUsed());
-    }
-    // ---- 発動した能力は、そのあと時間切れになっても取り消されない ----
 
     /** cur が能力を発動したあと時間切れになっても、手札が発動直後のままで、使用済みのままであることを確かめる */
     private void assertAbilityKeptAfterTimeout(Player cur, String target, List<Card> cards) {
@@ -523,31 +431,4 @@ class GameControlTest {
         assertAbilityKeptAfterTimeout(cur, null, List.copyOf(cur.getHand().subList(0, cur.getHandCount() / 2)));
     }
 
-    // ---- 選び過ぎ・手札にないカードのときは、時間切れでも自動で発動しない ----
-
-    @Test
-    void 役職A_カードを選び過ぎたら_時間切れになっても自動で発動しない() {
-        Player cur = turnOfRole("A");
-        List<Card> before = List.copyOf(cur.getHand());
-        String target = gc.getGame().getPlayers().get(3).getUserName();
-        gc.handleAbilityAction(cur, ability(target, before.subList(0, 2)));
-        assertFalse(last(comms.get(cur.getUserName()), "ERROR").get("message").getAsString().contains("自動で選んで"));
-        gc.getTimeControl().onTimeout();
-        assertFalse(cur.isAbilityUsed());
-        assertEquals(before, cur.getHand());
-    }
-
-    @Test
-    void 役職A_手札にないカードを選んだら_時間切れになっても自動で発動しない() {
-        Player cur = turnOfRole("A");
-        Player target = gc.getGame().getPlayers().get(3);
-        List<Card> before = List.copyOf(cur.getHand());
-        gc.handleAbilityAction(cur, ability(target.getUserName(), List.of(target.getWeakestCard())));
-        assertFalse(last(comms.get(cur.getUserName()), "ERROR").get("message").getAsString().contains("自動で選んで"));
-        gc.getTimeControl().onTimeout();
-        assertFalse(cur.isAbilityUsed());
-        assertEquals(before, cur.getHand());
-    }
-
 }
-

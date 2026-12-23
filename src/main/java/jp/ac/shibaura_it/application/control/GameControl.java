@@ -337,18 +337,7 @@ public final class GameControl {
     }
 
     /**
-     * 「能力を発動」を押したが、選択が足りずに発動できていない要求。手番が変わるか、発動したら消す。
-     *
-     * @param target 押したときに選んでいた相手（いなければ null）
-     * @param cards  押したときに選んでいたカード
-     */
-    private record AbilityRequest(Player player, Player target, List<Card> cards) { }
-
-    private AbilityRequest ability_request;
-
-    /**
      * 能力を使う（UC106）。手番は終わらず、続けてカードを出すかパスをする。
-     * 選択が足りなければエラーを返し、要求を覚えておく。そのまま時間切れになったら、足りない分を自動で選んで発動する。
      *
      * @param action 受信した JSON（"target"：役職Aの相手のユーザ名、"cards"：選んだカード）
      */
@@ -373,104 +362,17 @@ public final class GameControl {
                     cards.add(Card.fromCode(e.getAsString()));
                 }
             }
-            applyAbility(player, target, cards);
+            effect_control.applyRoleAbility(player, target, cards);
         } catch (IllegalArgumentException | IllegalStateException e) {
-            if (autoSelections(player, cards).isEmpty()) {
-                sendError(player, e.getMessage()); // 自動で選んでも発動できない
-                return;
-            }
-            ability_request = new AbilityRequest(player, target, cards);
-            sendError(player, e.getMessage() + "（時間切れになると自動で選んで発動します）");
+            sendError(player, e.getMessage());
             return;
         }
-        sendStateAll(); // タイマーは止めない（能力を使っても持ち時間は延びない）
-    }
-
-    /** 能力を適用し、使用済みにして知らせる。使えなければ、何も変えずに IllegalArgumentException */
-    private void applyAbility(Player player, Player target, List<Card> cards) {
-        effect_control.applyRoleAbility(player, target, cards);
-        player.useAbility(null);
-        ability_request = null;
+        player.useAbility(action);
         EffectControl.AbilityResult result = effect_control.getLastAbilityResult();
         noticeAll(result.notice());
         result.privates().forEach(this::noticeTo);
+        sendStateAll(); // タイマーは止めない（能力を使っても持ち時間は延びない）
     }
-
-    /** 時間切れのとき、発動できていない能力の要求があれば、足りない選択を自動で補って発動する */
-    private void applyRequestedAbility(Player player) {
-        AbilityRequest request = ability_request;
-        ability_request = null;
-        if (request == null || request.player() != player || !judge_control.canUseAbility(player)) {
-            return;
-        }
-        List<Player> targets = new ArrayList<>();
-        for (Player p : game.getPlayers()) {
-            if (p != player && !p.isFinished() && p.getHandCount() > 0) {
-                targets.add(p);
-            }
-        }
-        Player target = request.target();
-        if (!targets.contains(target) && !targets.isEmpty()) {
-            target = targets.get(game.getRandom().nextInt(targets.size()));
-        }
-        for (List<Card> cards : autoSelections(player, request.cards())) {
-            try {
-                applyAbility(player, target, cards);
-                noticeTo(player, "時間切れのため、足りない選択を自動で補って能力を発動しました");
-                return;
-            } catch (IllegalArgumentException e) {
-                // この選び方では使えないので、次の候補を試す
-            }
-        }
-    }
-
-    /**
-     * 能力で選ぶカードの候補を、優先する順に作る。選んであったカードを優先し、足りない分は、
-     * 渡すカード（役職A・D）なら弱い順、もらうカード（役職B）なら強い順に補う。
-     *
-     * @return 候補（1つが1回分の選択）。自動で選べない役職・状況なら空
-     */
-    private List<List<Card>> autoSelections(Player player, List<Card> chosen) {
-        String role = player.getRole();
-        boolean takes = "B".equals(role);
-        int others = 0; // 上がっていない他プレイヤーの手札の合計（役職D で交換できる上限）
-        for (Player p : game.getPlayers()) {
-            if (p != player && !p.isFinished()) {
-                others += p.getHandCount();
-            }
-        }
-        int count = switch (role == null ? "" : role) {
-            case "A", "B" -> 1;
-            case "D" -> Math.min(player.getHandCount() / 2, others);
-            default -> 0;
-        };
-        List<Card> rest = new ArrayList<>(takes ? game.getField().getDiscardCard() : player.getHand());
-        // 補うのは「足りない」ときだけ。選び過ぎや、手札・捨て札にないカードは、自動で直さずに空を返す
-        if (count == 0 || chosen.size() > count || rest.size() < count) {
-            return List.of();
-        }
-        List<Card> ordered = new ArrayList<>();
-        for (Card c : chosen) {
-            if (!rest.remove(c)) {
-                return List.of();
-            }
-            ordered.add(c);
-        }
-
-        boolean revolution = game.isRevolution();
-        rest.sort((x, y) -> (takes ? -1 : 1) * Integer.compare(
-                JudgeControl.effectiveStrength(x, revolution), JudgeControl.effectiveStrength(y, revolution)));
-        ordered.addAll(rest);
-        if (!takes) {
-            return List.of(List.copyOf(ordered.subList(0, count)));
-        }
-        List<List<Card>> selections = new ArrayList<>();
-        for (Card c : ordered) {
-            selections.add(List.of(c));
-        }
-        return selections;
-    }
-
 
     /**
      * 7渡し・10捨て・カード交換で選んだカードを受け取る（UC103。クラス図にないメソッド）。
@@ -597,7 +499,6 @@ public final class GameControl {
     }
 
     private void startTurn() {
-        ability_request = null;
         time_control.startTimer();
         sendStateAll();
     }
@@ -713,7 +614,6 @@ public final class GameControl {
             return;
         }
         noticeAll(p.getUserName() + " の持ち時間が切れました");
-        applyRequestedAbility(p);
         if (game.getField().isEmpty()) {
             Card weakest = null;
             for (Card c : p.getHand()) {
