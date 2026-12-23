@@ -249,6 +249,7 @@ const battle_view = {
             ? `${role_description} 交換するカードを ${state.myRoleDCount} 枚選んでください`
             : role_description);
         const hand = state.myHand || [];
+        setText("my-name", `${state.myName}（手札 ${hand.length}枚）`);
         if (hand.length !== this.selection_hand.length || hand.some((code, index) => code !== this.selection_hand[index])) {
             this.selected_indices.clear();
         }
@@ -272,24 +273,29 @@ const battle_view = {
             hand_box.children[Math.min(focused_hand_index, hand.length - 1)]?.focus();
         }
 
-        const discard = field.discard || [];
+        // 捨て札（全員に表示する。選べるのは、能力を使っていない役職Bの人だけ。ジョーカーは選べない）
+        const can_pick_discard = state.myRole === "B" && !!me && !me.abilityUsed && !me.finished;
+        const discard = sortCodes(field.discard || []);
         if (discard.length !== this.selection_discard.length || discard.some((code, index) => code !== this.selection_discard[index])) {
             this.discard_index = null;
         }
         this.selection_discard = [...discard];
-        document.getElementById("discard-area").hidden = state.myRole !== "B";
+        document.getElementById("discard-area").hidden = false;
         const discard_box = document.getElementById("discard-cards");
         const focused_discard_index = [...discard_box.children].indexOf(document.activeElement);
         discard_box.replaceChildren(...discard.map((code, index) => {
-            const card = makeCard(code, true);
-            setCardSelected(card, this.discard_index === index);
-            card.addEventListener("click", () => {
-                this.discard_index = this.discard_index === index ? null : index;
-                [...discard_box.children].forEach((item, position) => setCardSelected(item, position === this.discard_index));
-            });
+            const selectable = can_pick_discard && code !== "JK";
+            const card = makeCard(code, selectable);
+            if (selectable) {
+                setCardSelected(card, this.discard_index === index);
+                card.addEventListener("click", () => {
+                    this.discard_index = this.discard_index === index ? null : index;
+                    [...discard_box.children].forEach((item, position) => setCardSelected(item, position === this.discard_index));
+                });
+            }
             return card;
         }));
-        if (focused_discard_index >= 0 && state.myRole === "B") {
+        if (focused_discard_index >= 0 && can_pick_discard) {
             discard_box.children[Math.min(focused_discard_index, discard.length - 1)]?.focus();
         }
 
@@ -349,7 +355,9 @@ const battle_view = {
         const is_playing = !!state && state.state === "PLAYING";
         const is_my_turn = is_playing && state.currentPlayer === state.myName && !state.select;
         const play_button = document.getElementById("play-button");
-        play_button.textContent = state && state.select ? "選んだカードを渡す" : "出す";
+        const select_type = state && state.select ? state.select.type : null;
+        play_button.textContent = select_type === "TEN_DISCARD" ? "選んだカードを捨てる"
+            : select_type ? "選んだカードを渡す" : "出す";
         play_button.disabled = !(is_my_turn || (state && state.select));
         document.getElementById("pass-button").disabled = !is_my_turn;
         document.getElementById("ability-button").disabled = !(is_playing && me && !me.abilityUsed && !me.finished);
@@ -463,6 +471,18 @@ function makeCard(code, selectable = false) {
     card.querySelector(".card-number").textContent = NUMBER_NAMES[number] || String(number);
     card.querySelector(".card-suit").textContent = SUIT_MARKS[suit] || suit;
     return card;
+}
+
+/** カードの強さの順（3が最弱、2が最強、ジョーカーは最後） */
+const STRENGTH_ORDER = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1, 2];
+
+function cardStrength(code) {
+    return code === "JK" ? STRENGTH_ORDER.length : STRENGTH_ORDER.indexOf(Number(code.slice(1)));
+}
+
+/** カードのコードを弱い順に並べたコピーを返す */
+function sortCodes(codes) {
+    return [...codes].sort((x, y) => cardStrength(x) - cardStrength(y));
 }
 
 function setCardSelected(card, selected) {
