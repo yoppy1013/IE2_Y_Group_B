@@ -274,7 +274,11 @@ public final class GameControl {
      * @return 出せたら true（出せなければ本人に ERROR を送って false）
      */
     public synchronized boolean handlePlay(Player player, List<Card> cards) {
-        String error = checkTurn(player);
+        return handlePlay(player, cards, false);
+    }
+
+    private boolean handlePlay(Player player, List<Card> cards, boolean timed_out) {
+        String error = checkTurn(player, timed_out);
         if (error == null) {
             error = judge_control.checkPlay(player, cards);
         }
@@ -318,7 +322,11 @@ public final class GameControl {
 
     /** パスする（UC102） */
     public synchronized void handlePass(Player player) {
-        String error = checkTurn(player);
+        handlePass(player, false);
+    }
+
+    private void handlePass(Player player, boolean timed_out) {
+        String error = checkTurn(player, timed_out);
         if (error == null && !judge_control.canPass(player)) {
             error = "パスできません";
         }
@@ -381,6 +389,10 @@ public final class GameControl {
         Pending pending = findPending(player);
         if (pending == null) {
             sendError(player, "カードの選択は求められていません");
+            return;
+        }
+        if (time_control.isExpired()) {
+            sendError(player, "持ち時間が切れています");
             return;
         }
         if (cards == null || cards.size() != pending.count()) {
@@ -622,9 +634,9 @@ public final class GameControl {
                     weakest = c;
                 }
             }
-            handlePlay(p, List.of(weakest));
+            handlePlay(p, List.of(weakest), true);
         } else {
-            handlePass(p);
+            handlePass(p, true);
         }
     }
 
@@ -632,6 +644,10 @@ public final class GameControl {
 
     /** 手番の操作ができるか（できなければ理由を返す） */
     private String checkTurn(Player player) {
+        return checkTurn(player, false);
+    }
+
+    private String checkTurn(Player player, boolean timed_out) {
         if (game.getState() != GameState.PLAYING || waiting_continue) {
             return "現在は操作できません";
         }
@@ -640,6 +656,9 @@ public final class GameControl {
         }
         if (player != current_player) {
             return "あなたの手番ではありません";
+        }
+        if (!timed_out && time_control.isExpired()) {
+            return "持ち時間が切れています";
         }
         return null;
     }

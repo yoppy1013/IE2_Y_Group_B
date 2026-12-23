@@ -36,6 +36,7 @@ class TimeControlTest {
         time_control.expire(judged);                      // 判定した世代で時間切れ処理が届く
 
         assertTrue(timeouts.isEmpty(), "次の人が時間切れ扱いになった");
+        assertFalse(time_control.isExpired());
         assertTrue(time_control.isCurrent(next));
         assertEquals(1000, time_control.getRemainingTime(), "次の人の持ち時間が消えた");
     }
@@ -50,6 +51,7 @@ class TimeControlTest {
 
         assertEquals(List.of(gen), timeouts);
         assertEquals(0, time_control.getRemainingTime());
+        assertTrue(time_control.isExpired());
     }
 
     @Test
@@ -62,9 +64,29 @@ class TimeControlTest {
             now[0] = 10_700_000_000L;   // 10.7 秒経った
 
             assertEquals(19_300, tc.getRemainingMillis());
-            assertEquals(30, tc.getRemainingTime()); // 1秒ごとのタイマーはこの時計を見ないので変わらない
+            assertEquals(20, tc.getRemainingTime());
 
             now[0] = 31_000_000_000L;   // 持ち時間を過ぎた
+            assertEquals(0, tc.getRemainingMillis());
+            assertTrue(tc.isExpired());
+        } finally {
+            tc.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("isExpired_締切までは操作を許可し、締切に達したら拒否する")
+    void expiryMatchesDeadline() {
+        long[] now = {0};
+        TimeControl tc = new TimeControl(1, () -> now[0]);
+        try {
+            tc.startTimer();
+            assertFalse(tc.isExpired());
+            now[0] = 999_999_999L;
+            assertFalse(tc.isExpired());
+            assertEquals(1, tc.getRemainingMillis());
+            now[0] = 1_000_000_000L;
+            assertTrue(tc.isExpired());
             assertEquals(0, tc.getRemainingMillis());
         } finally {
             tc.shutdown();

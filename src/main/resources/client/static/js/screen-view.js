@@ -309,7 +309,7 @@ const battle_view = {
     /**
      * 自分が操作する番かどうかを目立たせる。
      * 自分の手番のときと、カードの選択（7渡し・10捨て・カード交換）を求められているときに表示する。
-     *   ・自分の枠を、相手の手番の席と同じ金色の枠で囲み、番の間ずっと点滅させる（style.css の .my-area.turn）
+     *   ・自分の枠を、相手の手番の席と同じ金色の枠で囲み、4.8秒間（3回）点滅させる（style.css の .my-area.turn）
      *   ・名前の横に「あなたの番です」（選択のときは「カードを選んでください」）の札を出す
      *   ・場の下の案内文を金色にする
      *   ・ブラウザのタブの題名にも出す（別のタブを見ていても気づける）
@@ -327,6 +327,11 @@ const battle_view = {
         const badge = document.getElementById("my-turn-badge");
         badge.hidden = !active;
         badge.textContent = label;
+        const announcement = document.getElementById("turn-announcement");
+        const announcement_text = active ? label : "";
+        if (announcement.textContent !== announcement_text) {
+            announcement.textContent = announcement_text;
+        }
         document.getElementById("battle-status").classList.toggle("my-turn", active);
         document.title = active ? `▶ ${label}｜${PAGE_TITLE}` : PAGE_TITLE;
     },
@@ -335,6 +340,10 @@ const battle_view = {
     clearMyTurn() {
         document.getElementById("my-area").classList.remove("turn");
         document.getElementById("my-turn-badge").hidden = true;
+        const announcement = document.getElementById("turn-announcement");
+        if (announcement.textContent !== "") {
+            announcement.textContent = "";
+        }
         document.getElementById("battle-status").classList.remove("my-turn");
         document.title = PAGE_TITLE;
     },

@@ -28,6 +28,7 @@ public class TimeControl {
     private ScheduledFuture<?> task;
     private long generation;
     private LongConsumer timeout_handler = gen -> { };
+    private boolean expired;
     /** 今のタイマーが切れる時刻（clock の値。タイマーが動いているときだけ使う） */
     private long deadline_nanos;
     /** 今の時刻（ナノ秒）。テストでは差し替える */
@@ -61,12 +62,14 @@ public class TimeControl {
         cancelTask();
         generation++;
         remaining_time = time_limit;
+        expired = false;
         if (time_limit <= 0) {
             return;
         }
         final long gen = generation;
         deadline_nanos = clock.getAsLong() + TimeUnit.SECONDS.toNanos(time_limit);
-        task = scheduler.scheduleAtFixedRate(() -> tick(gen), 1, 1, TimeUnit.SECONDS);
+        long delay = Math.max(0, deadline_nanos - clock.getAsLong());
+        task = scheduler.schedule(() -> expire(gen), delay, TimeUnit.NANOSECONDS);
     }
 
     /** タイマーを止め、残り時間を time_limit に戻す */
@@ -74,6 +77,7 @@ public class TimeControl {
         cancelTask();
         generation++;
         remaining_time = time_limit;
+        expired = false;
     }
 
     /** 今のタイマーを時間切れにする（テストで時間切れを起こすときに使う） */
@@ -98,6 +102,7 @@ public class TimeControl {
             }
             cancelTask();
             remaining_time = 0;
+            expired = true;
         }
         timeout_handler.accept(gen);
     }
@@ -118,20 +123,6 @@ public class TimeControl {
         scheduler.shutdownNow();
     }
 
-    private void tick(long gen) {
-        boolean timeout;
-        synchronized (this) {
-            if (gen != generation) {
-                return;
-            }
-            remaining_time--;
-            timeout = remaining_time <= 0;
-        }
-        if (timeout) {
-            expire(gen);
-        }
-    }
-
     private void cancelTask() {
         if (task != null) {
             task.cancel(false);
@@ -144,18 +135,31 @@ public class TimeControl {
     }
 
     public int getRemainingTime() {
-        return remaining_time;
+        synchronized (this) {
+            if (task == null) {
+                return remaining_time;
+            }
+            long remaining_nanos = deadline_nanos - clock.getAsLong();
+            return remaining_nanos <= 0 ? 0
+                    : (int) ((remaining_nanos + TimeUnit.SECONDS.toNanos(1) - 1)
+                    / TimeUnit.SECONDS.toNanos(1));
+        }
     }
 
     /**
      * 残り時間（ミリ秒）。タイマーが動いているときは、時間切れになる時刻までの実際の残りを返す。
-     * getRemainingTime() は1秒ごとにしか減らないため、手番の途中で送ると最大1秒多く見えてしまう。
-     * 画面の残り時間の表示にはこちらを使う。
      */
     public synchronized long getRemainingMillis() {
         if (task == null) {
             return remaining_time * 1000L;
         }
-        return Math.max(0, TimeUnit.NANOSECONDS.toMillis(deadline_nanos - clock.getAsLong()));
+        long remaining_nanos = deadline_nanos - clock.getAsLong();
+        return remaining_nanos <= 0 ? 0
+                : (remaining_nanos + 999_999L) / 1_000_000L;
+    }
+
+    /** タイマーが動作中で、締切に達しているか */
+    public synchronized boolean isExpired() {
+        return expired || (task != null && deadline_nanos - clock.getAsLong() <= 0);
     }
 }

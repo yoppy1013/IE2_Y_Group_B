@@ -531,12 +531,12 @@ input:focus {
     transition: box-shadow 0.15s, border-color 0.15s, background-color 0.15s;
 }
 
-/* 自分の番：相手の手番の席（.seat.turn）と同じ金色の枠にし、番の間ずっと点滅させる */
+/* 自分の番：相手の手番の席（.seat.turn）と同じ金色の枠にし、3回点滅させる */
 .my-area.turn {
     border-color: var(--gold);
     box-shadow: 0 0 0 3px rgba(212, 166, 58, 0.6);
     background: rgba(212, 166, 58, 0.14);
-    animation: my-turn-flash 1.6s ease-in-out infinite;
+    animation: my-turn-flash 1.6s ease-in-out 3;
 }
 
 @keyframes my-turn-flash {
@@ -552,6 +552,18 @@ input:focus {
     font-weight: bold;
     padding: 3px 12px;
     border-radius: 999px;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
 }
 
 .battle-status.my-turn {

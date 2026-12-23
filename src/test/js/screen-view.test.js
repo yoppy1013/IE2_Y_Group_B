@@ -182,12 +182,14 @@ test("STATE updates preserve focus on hand and discard controls", () => {
     assert.equal(document.activeElement, document.getElementById("discard-cards").children[1]);
 });
 
-test("my turn highlights my area like the opponents' turn seat, shows a badge and updates the tab title", () => {
+test("my turn highlights my area for three flashes, shows a badge and updates the tab title", () => {
     const { battle_view: view, ScreenView, document } = loadView();
     ScreenView.showScreen("battle", { userName: "alice" });
     const area = document.getElementById("my-area");
     const badge = document.getElementById("my-turn-badge");
     const status = document.getElementById("battle-status");
+    const announcement = document.getElementById("turn-announcement");
+    assert.equal(announcement.textContent, "");
 
     view.renderState(state({ currentPlayer: "bob" }));
     assert.equal(area.classList.values.has("turn"), false);
@@ -196,19 +198,22 @@ test("my turn highlights my area like the opponents' turn seat, shows a badge an
     assert.equal(document.getElementById("seat-left").classList.values.has("turn"), true);
 
     view.renderState(state({ currentPlayer: "alice" }));
-    assert.equal(area.classList.values.has("turn"), true);   // 金色の枠（番の間ずっと点滅する）
+    assert.equal(area.classList.values.has("turn"), true);   // 金色の枠と3回の点滅
     assert.equal(badge.hidden, false);
     assert.equal(badge.textContent, "あなたの番です");
+    assert.equal(announcement.textContent, "あなたの番です");
     assert.equal(status.classList.values.has("my-turn"), true);
     assert.equal(document.title, "▶ あなたの番です｜大富豪");
 
     // 自分の番のまま STATE が届いても、表示は続く
     view.renderState(state({ currentPlayer: "alice" }));
     assert.equal(area.classList.values.has("turn"), true);
+    assert.equal(announcement.textContent, "あなたの番です");
 
     view.renderState(state({ currentPlayer: "bob" }));
     assert.equal(area.classList.values.has("turn"), false);
     assert.equal(badge.hidden, true);
+    assert.equal(announcement.textContent, "");
     assert.equal(status.classList.values.has("my-turn"), false);
     assert.equal(document.title, "大富豪");
 });
@@ -218,10 +223,16 @@ test("my turn display covers card selection, ignores others' selection, and clea
     ScreenView.showScreen("battle", { userName: "alice" });
     const area = document.getElementById("my-area");
     const badge = document.getElementById("my-turn-badge");
+    const announcement = document.getElementById("turn-announcement");
+
+    view.renderState(state({ currentPlayer: "alice" }));
+    assert.equal(area.classList.values.has("turn"), true);
+    assert.equal(announcement.textContent, "あなたの番です");
 
     view.renderState(state({ currentPlayer: "bob", select: { message: "2枚選んでください" } }));
     assert.equal(area.classList.values.has("turn"), true);
     assert.equal(badge.textContent, "カードを選んでください");
+    assert.equal(announcement.textContent, "カードを選んでください");
 
     // 自分の手番でも、ほかの人のカード選択を待っている間は操作できないので出さない
     view.renderState(state({ currentPlayer: "alice", waitingSelect: ["bob"] }));
