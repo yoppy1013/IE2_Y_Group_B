@@ -805,3 +805,29 @@ button.card:focus-visible, .seat:focus-visible {
     color: #6b7280;
 }
 
+/* 役職B：捨て札の選択 */
+.discard-area {
+    margin-top: 12px;
+}
+
+.discard-area .card-row {
+    min-height: 110px;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+}
+
+.discard-area .card.face {
+    margin-left: 0;
+    cursor: pointer;
+}
+
+.discard-area .card.face:hover {
+    transform: translateY(-6px);
+}
+
+.discard-area .card.face.selected {
+    transform: translateY(-12px);
+    box-shadow: 0 0 0 3px var(--gold),
+                0 8px 16px rgba(0, 0, 0, 0.35);
+}

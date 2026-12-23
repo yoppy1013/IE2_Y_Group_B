@@ -130,9 +130,20 @@
         <div class="seat seat-right empty" id="seat-right"></div>
 
         <div class="field">
-            <div class="field-label">場 <span id="revolution-badge" class="revolution-badge" hidden>革命中</span></div>
+            <div class="field-label">
+                場
+                <span id="revolution-badge" class="revolution-badge" hidden>革命中</span>
+            </div>
+
             <div id="field-cards" class="card-row"></div>
             <p id="field-last-player" class="field-last-player"></p>
+
+            <!-- 捨て札（役職Bの能力で選択する） -->
+            <div class="discard-area">
+                <p class="field-label">捨て札</p>
+                <div id="discard-cards" class="card-row"></div>
+            </div>
+
             <p id="battle-status" class="battle-status"></p>
             <p id="battle-sub-status" class="battle-sub-status"></p>
         </div>
