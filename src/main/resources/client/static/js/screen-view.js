@@ -195,6 +195,8 @@ const battle_view = {
     countdown_timer: null,
     countdown_deadline: null,
     target_name: null,           // 能力の相手（役職A）。相手の席を押して選ぶ
+    ability_mode: false,
+    discard_open: false,         // 捨て札の一覧を開いているか（アイコンを押すと開く）         // 能力（役職A・D）で渡すカードを選んでいる間は、出せないカードも選べる
 
     reset(my_name) {
         this.my_name = my_name;
@@ -205,11 +207,13 @@ const battle_view = {
         this.discard_index = null;
         this.selection_discard = [];
         this.target_name = null;
+        this.ability_mode = false;
         ["seat-left", "seat-top", "seat-right"].forEach((seat_id) => renderSeat(seat_id, null, this));
         document.getElementById("field-cards").replaceChildren();
         document.getElementById("my-hand").replaceChildren();
         document.getElementById("discard-cards").replaceChildren();
-        document.getElementById("discard-area").hidden = true;
+        this.discard_open = false;
+        this.updateDiscardPanel(0);
         setText("my-name", my_name);
         setText("my-role", "役職 ?");
         setText("battle-status", "他のプレイヤーの接続を待っています…");
@@ -254,10 +258,22 @@ const battle_view = {
             this.selected_indices.clear();
         }
         this.selection_hand = [...hand];
+        if (!this.canChooseAbilityCards()) {
+            this.ability_mode = false;
+        }
+        // 出せないカードは灰色にして選べなくする（カードの選択待ち・能力のカード選択中は、すべて選べる）
+        const playable = state.myPlayable || [];
+        const choose_any = !!state.select || this.ability_mode;
         const hand_box = document.getElementById("my-hand");
         const focused_hand_index = [...hand_box.children].indexOf(document.activeElement);
         hand_box.replaceChildren(...hand.map((code, index) => {
             const card = makeCard(code, true);
+            if (!choose_any && playable[index] === false) {
+                card.disabled = true;
+                card.classList.add("unplayable");
+                card.title = "今は出せないカードです";
+                this.selected_indices.delete(index);
+            }
             setCardSelected(card, this.selected_indices.has(index));
             card.addEventListener("click", () => {
                 if (this.selected_indices.has(index)) {
@@ -280,7 +296,6 @@ const battle_view = {
             this.discard_index = null;
         }
         this.selection_discard = [...discard];
-        document.getElementById("discard-area").hidden = false;
         const discard_box = document.getElementById("discard-cards");
         const focused_discard_index = [...discard_box.children].indexOf(document.activeElement);
         discard_box.replaceChildren(...discard.map((code, index) => {
@@ -291,6 +306,7 @@ const battle_view = {
                 card.addEventListener("click", () => {
                     this.discard_index = this.discard_index === index ? null : index;
                     [...discard_box.children].forEach((item, position) => setCardSelected(item, position === this.discard_index));
+                    this.updateDiscardPanel(this.selection_discard.length);
                 });
             }
             return card;
@@ -298,6 +314,7 @@ const battle_view = {
         if (focused_discard_index >= 0 && can_pick_discard) {
             discard_box.children[Math.min(focused_discard_index, discard.length - 1)]?.focus();
         }
+        this.updateDiscardPanel(discard.length);
 
         // 手番・選択待ちの表示
         setText("battle-status", this.statusText(state));
@@ -358,7 +375,13 @@ const battle_view = {
         const select_type = state && state.select ? state.select.type : null;
         play_button.textContent = select_type === "TEN_DISCARD" ? "選んだカードを捨てる"
             : select_type ? "選んだカードを渡す" : "出す";
-        play_button.disabled = !(is_my_turn || (state && state.select));
+        play_button.disabled = !((is_my_turn && !this.ability_mode) || (state && state.select));
+
+        // 役職A・Dで、渡すカードを選ぶモードに切り替えるボタン
+        const mode_button = ensureAbilityModeButton();
+        mode_button.hidden = !this.canChooseAbilityCards();
+        mode_button.textContent = this.ability_mode ? "能力のカード選びをやめる" : "能力で渡すカードを選ぶ";
+        mode_button.setAttribute("aria-pressed", String(this.ability_mode));
         document.getElementById("pass-button").disabled = !is_my_turn;
         document.getElementById("ability-button").disabled = !(is_playing && me && !me.abilityUsed && !me.finished);
     },
@@ -372,6 +395,46 @@ const battle_view = {
             return this.discard_index === null ? [] : [this.selection_discard[this.discard_index]];
         }
         return this.state && ["A", "D"].includes(this.state.myRole) ? this.selectedCodes() : [];
+    },
+
+    /** 捨て札の一覧を開く・閉じる（open を省略すると切り替え） */
+    toggleDiscard(open) {
+        this.discard_open = open === undefined ? !this.discard_open : open;
+        this.updateDiscardPanel(this.selection_discard.length);
+    },
+
+    /** 捨て札のアイコン（枚数・選んだカード）と、一覧の開閉を表示に反映する */
+    updateDiscardPanel(count) {
+        const area = document.getElementById("discard-area");
+        area.classList.add("discard-popup");
+        ensureDiscardCloseButton(area);
+        area.hidden = !this.discard_open;
+
+        const button = ensureDiscardButton();
+        const picked = this.discard_index === null ? ""
+            : `（選択中：${cardLabel(this.selection_discard[this.discard_index])}）`;
+        button.querySelector(".discard-label").textContent = `捨て札 ${count}枚${picked}`;
+        button.setAttribute("aria-expanded", String(this.discard_open));
+    },
+
+    /** 役職A・Dの能力で渡すカードを選べる状況か（自分の手番・能力が未使用・選択待ちでない） */
+    canChooseAbilityCards() {
+        const state = this.state;
+        if (!state || state.state !== "PLAYING" || state.select || state.currentPlayer !== state.myName
+            || !["A", "D"].includes(state.myRole)) {
+            return false;
+        }
+        const me = (state.players || []).find((player) => player.userName === state.myName);
+        return !!me && !me.abilityUsed && !me.finished;
+    },
+
+    /** 能力のカード選びモードを切り替える（切り替えると選んでいたカードは外す） */
+    toggleAbilityMode() {
+        this.ability_mode = !this.ability_mode && this.canChooseAbilityCards();
+        this.selected_indices.clear();
+        if (this.state) {
+            this.renderState(this.state);
+        }
     },
 
     toggleTarget(player_name) {
@@ -448,6 +511,162 @@ function renderSeat(seat_id, player, view) {
         }
     };
 }
+
+/** 捨て札のアイコン（なければ場のカードの右に作る）。押すと捨て札の一覧が開く */
+function ensureDiscardButton() {
+    let button = document.getElementById("discard-toggle");
+    if (!button) {
+        button = document.createElement("button");
+        button.id = "discard-toggle";
+        button.type = "button";
+        button.className = "discard-toggle";
+        button.setAttribute("aria-controls", "discard-area");
+        button.innerHTML = '<span class="discard-icon" aria-hidden="true"></span><span class="discard-label"></span>';
+        button.addEventListener("click", () => battle_view.toggleDiscard());
+
+        // 場のカードとアイコンを横に並べる枠を作り、場のカードをその中に移す
+        const field_cards = document.getElementById("field-cards");
+        let row = document.getElementById("field-row");
+        if (!row) {
+            row = document.createElement("div");
+            row.id = "field-row";
+            row.className = "field-row";
+            field_cards.before(row);
+            row.append(field_cards);
+        }
+        row.append(button);
+    }
+    return button;
+}
+
+/** 捨て札の一覧の「閉じる」ボタン（なければ一覧の先頭に作る） */
+function ensureDiscardCloseButton(area) {
+    if (!area.querySelector(".discard-popup-close")) {
+        const close = document.createElement("button");
+        close.type = "button";
+        close.className = "discard-popup-close";
+        close.textContent = "閉じる";
+        close.addEventListener("click", () => battle_view.toggleDiscard(false));
+        area.prepend(close);
+    }
+}
+
+/** Esc キーで捨て札の一覧を閉じる */
+document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && battle_view.discard_open) {
+        battle_view.toggleDiscard(false);
+    }
+});
+
+/** カードのコードを「♥10」「JOKER」のような表示用の文字にする */
+function cardLabel(code) {
+    if (!code) {
+        return "";
+    }
+    if (code === "JK") {
+        return "JOKER";
+    }
+    const number = Number(code.slice(1));
+    return (SUIT_MARKS[code.charAt(0)] || code.charAt(0)) + (NUMBER_NAMES[number] || String(number));
+}
+
+/** 能力のカード選びモードのボタン（なければ「能力」ボタンの横に作る） */
+function ensureAbilityModeButton() {
+    let button = document.getElementById("ability-mode-button");
+    if (!button) {
+        const ability_button = document.getElementById("ability-button");
+        button = document.createElement("button");
+        button.id = "ability-mode-button";
+        button.type = "button";
+        button.className = ability_button.className;
+        button.hidden = true;
+        button.addEventListener("click", () => battle_view.toggleAbilityMode());
+        ability_button.after(button);
+    }
+    return button;
+}
+
+/** 出せないカードを灰色にする見た目（CSS ファイルを変えなくてよいように、ここで追加する） */
+(function addUnplayableStyle() {
+    const style = document.createElement("style");
+    style.textContent = `
+        .card.unplayable {
+            filter: grayscale(1);
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+        .discard-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 8px;
+            padding: 6px 12px;
+            border: 1px solid #c8c8c8;
+            border-radius: 8px;
+            background: #ffffff;
+            color: #333333;
+            font: inherit;
+            cursor: pointer;
+        }
+        .field-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 16px;
+        }
+        .field-row .discard-toggle {
+            flex-direction: column;
+            flex-shrink: 0;
+            gap: 4px;
+            margin-top: 0;
+            font-size: 0.85em;
+        }
+        .field-row .discard-icon {
+            width: 28px;
+            height: 40px;
+        }
+        .discard-toggle[aria-expanded="true"] {
+            border-color: #4c6ef5;
+        }
+        .discard-icon {
+            width: 20px;
+            height: 28px;
+            border: 2px solid #ffffff;
+            border-radius: 3px;
+            box-shadow: 0 0 0 1px #888888, 3px 3px 0 -1px #ffffff, 3px 3px 0 0 #888888;
+            background: repeating-linear-gradient(45deg, #3b5bdb 0 4px, #5c7cfa 4px 8px);
+        }
+        .discard-popup {
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+            width: min(720px, 92vw);
+            max-height: 70vh;
+            overflow: auto;
+            padding: 16px;
+            border-radius: 12px;
+            background: #ffffff;
+            color: #222222;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+        }
+        .discard-popup[hidden] {
+            display: none;
+        }
+        .discard-popup #discard-cards {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .discard-popup-close {
+            float: right;
+            margin: 0 0 8px 8px;
+            font: inherit;
+            cursor: pointer;
+        }`;
+    document.head.append(style);
+})();
 
 /** カード1枚（"S3"・"H10"・"JK" などのコードから作る） */
 function makeCard(code, selectable = false) {
