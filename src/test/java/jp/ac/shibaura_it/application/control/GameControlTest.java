@@ -1,6 +1,7 @@
 package jp.ac.shibaura_it.application.control;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import jp.ac.shibaura_it.application.communication.AppCommunication;
 import jp.ac.shibaura_it.application.communication.GameRegistry;
@@ -284,16 +285,29 @@ class GameControlTest {
         joinAll();
         Player cur = gc.getCurrentPlayer();
         cur.setRole("D"); // 対象の選択がいらない役職で確認
-        gc.handleAbilityAction(cur, "{\"type\":\"ABILITY\"}");
+        JsonObject action = new JsonObject();
+        action.addProperty("type", "ABILITY");
+        JsonArray cards = new JsonArray();
+        cur.getHand().subList(0, cur.getHandCount() / 2).forEach(card -> cards.add(card.toCode()));
+        action.add("cards", cards);
+        gc.handleAbilityAction(cur, action.toString());
         assertTrue(cur.isAbilityUsed());
         assertSame(cur, gc.getCurrentPlayer()); // 能力を使っても手番は続く
-        gc.handleAbilityAction(cur, "{\"type\":\"ABILITY\"}");
+        gc.handleAbilityAction(cur, action.toString());
         assertTrue(types(comms.get(cur.getUserName())).contains("ERROR"));
         // 親がパス → 全員パスして場が流れると能力の使用状態がリセットされる
         for (int i = 0; i < 4 && cur.isAbilityUsed(); i++) {
             gc.handlePass(gc.getCurrentPlayer());
         }
         assertFalse(cur.isAbilityUsed());
+        while (gc.getCurrentPlayer() != cur) {
+            gc.handlePass(gc.getCurrentPlayer());
+        }
+        JsonArray newCards = new JsonArray();
+        cur.getHand().subList(0, cur.getHandCount() / 2).forEach(card -> newCards.add(card.toCode()));
+        action.add("cards", newCards);
+        gc.handleAbilityAction(cur, action.toString());
+        assertTrue(cur.isAbilityUsed());
     }
 
     @Test

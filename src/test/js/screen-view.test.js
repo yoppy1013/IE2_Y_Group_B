@@ -129,6 +129,27 @@ test("role B chooses exactly one discard independently of hand and sends it thro
     assert.deepEqual(Array.from(view.abilityCards()), []);
 });
 
+test("role D displays the exchange count and submits selected hand cards", () => {
+    const { battle_view: view, document, context } = loadView();
+    view.renderState(state({ myRole: "D", myRoleDescription: "交換", myRoleDCount: 2 }));
+    assert.equal(document.getElementById("my-role-description").textContent, "交換 交換するカードを 2 枚選んでください");
+    const hand = document.getElementById("my-hand").children;
+    hand[0].click();
+    hand[2].click();
+    const sent = [];
+    context.Boundary = class {
+        start() {}
+        useAbility(target, cards) { sent.push({ target, cards: Array.from(cards) }); }
+    };
+    context.ClientCommunication = class {};
+    context.LOBBY_URL = "ws://localhost";
+    vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
+    document.getElementById("ability-button").click();
+    assert.deepEqual(sent, [{ target: null, cards: ["JK", "S3"] }]);
+    view.renderState(state({ myRole: "D", myRoleDCount: 0 }));
+    assert.match(document.getElementById("my-role-description").textContent, /0 枚/);
+});
+
 test("opponent seats support Enter and Space and expose toggled selection", () => {
     const { battle_view: view, document, intervals } = loadView();
     view.renderState(state());
