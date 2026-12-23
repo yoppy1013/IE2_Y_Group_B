@@ -30,7 +30,8 @@ class Element {
     removeAttribute(name) { delete this.attributes[name]; }
     addEventListener(name, handler) { this.listeners[name] = handler; }
     querySelector() { return new Element("span"); }
-    click() { this.listeners.click?.(); this.onclick?.(); }
+    /** detail は、続けて押した回数（ダブルクリックの2回目は 2、キーボードは 0） */
+    click(detail = 1) { this.listeners.click?.({ detail }); this.onclick?.({ detail }); }
 }
 
 function loadView() {
@@ -451,6 +452,27 @@ test("starting or quitting the ability choice does not extend the remaining time
     battle.press("ability-button");
     assert.equal(remaining(), 0);
     assert.equal(battle.intervals.size, 0);
+});
+
+test("the second click of a double click on a battle button is ignored", () => {
+    const cases = [
+        // [説明, STATE, ボタン, 送るメッセージ, 能力の選択中か]
+        ["role A ability", { myRole: "A" }, "ability-button", [], true],
+        ["role C ability", { myRole: "C" }, "ability-button", [{ type: "ABILITY", cards: [] }], false],
+        ["play", {}, "play-button", [{ type: "PLAY", cards: ["S3"] }], false],
+        ["pass", {}, "pass-button", [{ type: "PASS" }], false],
+    ];
+    for (const [name, overrides, button_id, expected, is_choosing] of cases) {
+        const battle = loadBattle();
+        battle.receiveState(overrides);
+        if (button_id === "play-button") {
+            battle.clickHand(2);
+        }
+        battle.element(button_id).click(1);
+        battle.element(button_id).click(2);
+        assert.deepEqual(battle.sent, expected, name);
+        assert.equal(battle.battle_view.is_choosing_ability, is_choosing, name);
+    }
 });
 
 test("playing cards and handing over selected cards work as before", () => {

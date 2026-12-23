@@ -50,20 +50,29 @@ onClick("join-room-button", () => boundary.joinRoom(valueOf("room-id-input")));
 onClick("leave-room-button", () => boundary.leaveRoom());
 onClick("start-game-button", () => boundary.startGame());
 
+/** ゲーム画面のボタン用。ダブルクリックの2回目は無視する（1回目でボタンの役目が変わったり、同じ操作を2回送ったりするため） */
+function onSingleClick(element_id, handler) {
+    onClick(element_id, (event) => {
+        if (event.detail <= 1) {    // 続けて押した回数。キーボードで押したときは 0
+            handler();
+        }
+    });
+}
+
 // ゲーム画面（能力の選択中は、「出す」が「決定」、「能力を発動」が「能力をやめる」になる）
 function sendAbility() {
     boundary.useAbility(battle_view.target_name, battle_view.abilityCards());
 }
 
-onClick("play-button", () => {
+onSingleClick("play-button", () => {
     if (!battle_view.is_choosing_ability) {
         boundary.playCards(battle_view.selectedCodes());
     } else if (battle_view.decideAbility()) {
         sendAbility();
     }
 });
-onClick("pass-button", () => boundary.pass());
-onClick("ability-button", () => {
+onSingleClick("pass-button", () => boundary.pass());
+onSingleClick("ability-button", () => {
     if (battle_view.is_choosing_ability) {
         battle_view.cancelAbility();
     } else if (battle_view.startAbility()) {
