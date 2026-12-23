@@ -129,10 +129,11 @@ test("role B chooses exactly one discard independently of hand and sends it thro
     assert.deepEqual(Array.from(view.abilityCards()), []);
 });
 
-test("role D displays the exchange count and submits selected hand cards", () => {
+test("role D displays the reveal description and submits no cards", () => {
     const { battle_view: view, document, context } = loadView();
-    view.renderState(state({ myRole: "D", myRoleDescription: "交換", myRoleDCount: 2 }));
-    assert.equal(document.getElementById("my-role-description").textContent, "交換 交換するカードを 2 枚選んでください");
+    const description = "ランダムに1人の手札を見る（カード選択は不要）";
+    view.renderState(state({ myRole: "D", myRoleDescription: description }));
+    assert.equal(document.getElementById("my-role-description").textContent, description);
     const hand = document.getElementById("my-hand").children;
     hand[0].click();
     hand[2].click();
@@ -145,9 +146,9 @@ test("role D displays the exchange count and submits selected hand cards", () =>
     context.LOBBY_URL = "ws://localhost";
     vm.runInContext(fs.readFileSync(path.resolve(__dirname, "../../main/resources/client/static/js/main.js"), "utf8"), context);
     document.getElementById("ability-button").click();
-    assert.deepEqual(sent, [{ target: null, cards: ["JK", "S3"] }]);
-    view.renderState(state({ myRole: "D", myRoleDCount: 0 }));
-    assert.match(document.getElementById("my-role-description").textContent, /0 枚/);
+    assert.deepEqual(sent, [{ target: null, cards: [] }]);
+    view.renderState(state({ myRole: "D" }));
+    assert.equal(document.getElementById("my-role-description").textContent, "");
 });
 
 test("opponent seats support Enter and Space and expose toggled selection", () => {

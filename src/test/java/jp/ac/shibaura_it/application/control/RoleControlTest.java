@@ -36,6 +36,12 @@ class RoleControlTest {
     }
 
     @Test
+    void roleDDescriptionExplainsPrivateRevealWithoutSelection() {
+        assertEquals("上がっていない他のプレイヤーからランダムに1人の手札を自分だけが見る（カード選択は不要）",
+                RoleControl.describe("D"));
+    }
+
+    @Test
     @DisplayName("describe_E の説明はない")
     void noDescriptionForE() {
         assertEquals("", RoleControl.describe("E"));

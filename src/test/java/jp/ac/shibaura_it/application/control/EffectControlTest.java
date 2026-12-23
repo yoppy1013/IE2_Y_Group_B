@@ -129,54 +129,52 @@ class EffectControlTest {
     }
 
     @Test
-    void 役職D_選んだカードを交換し全員の枚数は変わらない() {
+    void 役職D_他の1人の手札を本人だけに知らせ全員の手札は変わらない() {
         taro.setRole("D");
-        hand(taro, "H8");
-        List<Player> players = game.getPlayers();
-        List<Integer> counts = players.stream().map(Player::getHandCount).toList();
-        effect.applyRoleAbility(taro, null, cards("S3", "H7"));
-        EffectControl.AbilityResult r = effect.getLastAbilityResult();
-        assertEquals(counts, players.stream().map(Player::getHandCount).toList());
-        assertFalse(taro.getHand().contains(Card.fromCode("S3")));
-        assertFalse(taro.getHand().contains(Card.fromCode("H7")));
-        assertTrue(players.stream().filter(p -> p != taro)
-                .anyMatch(p -> p.getHand().contains(Card.fromCode("S3"))));
-        assertTrue(players.stream().filter(p -> p != taro)
-                .anyMatch(p -> p.getHand().contains(Card.fromCode("H7"))));
-        assertNotNull(r.privates().get(taro));
-    }
-
-    @Test
-    void 役職D_相手のカードが少なければ交換枚数を減らす() {
-        taro.setRole("D");
-        hand(taro, "H8", "D9");
-        hanako.removeCard(Card.fromCode("C5"));
-        jiro.setFinished(true);
-        saburo.setFinished(true);
-        assertEquals(1, effect.getRoleDExchangeCount(taro));
-        effect.applyRoleAbility(taro, null, cards("S3"));
-        assertTrue(taro.getHand().contains(Card.fromCode("C4")));
-        assertTrue(hanako.getHand().contains(Card.fromCode("S3")));
-        assertEquals(5, taro.getHandCount());
-        assertEquals(1, hanako.getHandCount());
-        assertEquals(cards("S6"), jiro.getHand());
-        assertEquals(cards("H1", "JK"), saburo.getHand());
-    }
-
-    @Test
-    void 役職D_不正な選択や交換相手なしでは手札を変更しない() {
-        taro.setRole("D");
-        hand(taro, "H8");
         List<Player> players = game.getPlayers();
         List<List<Card>> before = players.stream().map(p -> List.copyOf(p.getHand())).toList();
-        for (List<Card> selection : List.of(cards("S3"), cards("S3", "S3"), cards("S3", "C4"))) {
-            assertThrows(IllegalArgumentException.class, () -> effect.applyRoleAbility(taro, null, selection));
-            assertEquals(before, players.stream().map(p -> List.copyOf(p.getHand())).toList());
+        effect.applyRoleAbility(taro, null, List.of());
+        EffectControl.AbilityResult r = effect.getLastAbilityResult();
+        assertEquals(before, players.stream().map(p -> List.copyOf(p.getHand())).toList());
+        assertEquals(java.util.Set.of(taro), r.privates().keySet());
+        Player seen = players.stream().filter(p -> p != taro)
+                .filter(p -> r.privates().get(taro).startsWith(p.getUserName() + " の手札: "))
+                .findFirst().orElseThrow();
+        String expected = seen.getUserName() + " の手札: "
+                + String.join(" ", seen.getHand().stream().map(Card::toCode).toList());
+        assertEquals(expected, r.privates().get(taro));
+        assertEquals("taro が役職Dの能力で " + seen.getUserName() + " の手札を見ました", r.notice());
+    }
+
+    @Test
+    void 役職D_上がった人と手札のない人は対象外で自分の手札が1枚でも使える() {
+        taro.setRole("D");
+        taro.removeCard(Card.fromCode("H7"));
+        taro.removeCard(Card.fromCode("D2"));
+        jiro.setFinished(true);
+        saburo.removeCard(Card.fromCode("H1"));
+        saburo.removeCard(Card.fromCode("JK"));
+        List<List<Card>> before = game.getPlayers().stream().map(p -> List.copyOf(p.getHand())).toList();
+        for (int i = 0; i < 10; i++) {
+            effect.applyRoleAbility(taro, null, List.of());
+            assertEquals("hanako の手札: C4 C5", effect.getLastAbilityResult().privates().get(taro));
+            assertEquals(java.util.Set.of(taro), effect.getLastAbilityResult().privates().keySet());
+            assertEquals(before, game.getPlayers().stream().map(p -> List.copyOf(p.getHand())).toList());
         }
+    }
+
+    @Test
+    void 役職D_対象がいなければ手札を変更せず失敗する() {
+        taro.setRole("D");
+        List<Player> players = game.getPlayers();
         hanako.setFinished(true);
         jiro.setFinished(true);
-        saburo.setFinished(true);
-        assertThrows(IllegalArgumentException.class, () -> effect.applyRoleAbility(taro, null, List.of()));
+        saburo.removeCard(Card.fromCode("H1"));
+        saburo.removeCard(Card.fromCode("JK"));
+        List<List<Card>> before = players.stream().map(p -> List.copyOf(p.getHand())).toList();
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> effect.applyRoleAbility(taro, null, List.of()));
+        assertEquals("手札を見られるプレイヤーがいません", error.getMessage());
         assertEquals(before, players.stream().map(p -> List.copyOf(p.getHand())).toList());
     }
 

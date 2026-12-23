@@ -244,10 +244,7 @@ const battle_view = {
         const role_badge = document.getElementById("my-role");
         role_badge.textContent = state.myRole ? `役職${state.myRole}` : "役職 ?";
         role_badge.title = state.myRoleDescription || "";
-        const role_description = state.myRoleDescription || "";
-        setText("my-role-description", state.myRole === "D"
-            ? `${role_description} 交換するカードを ${state.myRoleDCount} 枚選んでください`
-            : role_description);
+        setText("my-role-description", state.myRoleDescription || "");
         const hand = state.myHand || [];
         if (hand.length !== this.selection_hand.length || hand.some((code, index) => code !== this.selection_hand[index])) {
             this.selected_indices.clear();
@@ -363,7 +360,7 @@ const battle_view = {
         if (this.state && this.state.myRole === "B") {
             return this.discard_index === null ? [] : [this.selection_discard[this.discard_index]];
         }
-        return this.state && ["A", "D"].includes(this.state.myRole) ? this.selectedCodes() : [];
+        return this.state && this.state.myRole === "A" ? this.selectedCodes() : [];
     },
 
     toggleTarget(player_name) {

@@ -714,7 +714,6 @@ public final class GameControl {
         json.addProperty("myName", me.getUserName());
         json.addProperty("myRole", me.getRole());
         json.addProperty("myRoleDescription", RoleControl.describe(me.getRole()));
-        json.addProperty("myRoleDCount", "D".equals(me.getRole()) ? effect_control.getRoleDExchangeCount(me) : 0);
         json.add("myHand", toJson(me.getHand()));
 
         JsonArray players = new JsonArray();

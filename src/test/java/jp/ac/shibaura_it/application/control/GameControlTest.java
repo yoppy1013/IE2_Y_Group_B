@@ -281,31 +281,62 @@ class GameControlTest {
     }
 
     @Test
+    void 役職Dの手札情報は能力を使った本人だけに届く() {
+        joinAll();
+        Player cur = gc.getCurrentPlayer();
+        cur.setRole("D");
+        Map<String, Integer> offsets = new LinkedHashMap<>();
+        comms.forEach((name, c) -> offsets.put(name, c.getSentMessages().size()));
+        List<List<Card>> before = gc.getGame().getPlayers().stream()
+                .map(player -> List.copyOf(player.getHand())).toList();
+        gc.handleAbilityAction(cur, "{\"type\":\"ABILITY\",\"cards\":[]}");
+        assertTrue(cur.isAbilityUsed());
+        assertEquals(before, gc.getGame().getPlayers().stream()
+                .map(player -> List.copyOf(player.getHand())).toList());
+        comms.forEach((name, c) -> {
+            List<JsonObject> notices = c.getSentMessages().stream().skip(offsets.get(name))
+                    .map(message -> JsonParser.parseString(message).getAsJsonObject())
+                    .filter(message -> "NOTICE".equals(message.get("type").getAsString()))
+                    .toList();
+            List<JsonObject> privates = notices.stream()
+                    .filter(message -> message.get("private").getAsBoolean()).toList();
+            assertEquals(name.equals(cur.getUserName()) ? 1 : 0, privates.size());
+            notices.stream().filter(message -> !message.get("private").getAsBoolean())
+                    .forEach(message -> assertFalse(message.get("message").getAsString().contains("の手札:")));
+            JsonObject state = last(c, "STATE");
+            assertFalse(state.has("myRoleDCount"));
+        });
+    }
+
+    @Test
     void 能力はフェーズに1度_場が流れると再び使える() {
         joinAll();
         Player cur = gc.getCurrentPlayer();
         cur.setRole("D"); // 対象の選択がいらない役職で確認
         JsonObject action = new JsonObject();
         action.addProperty("type", "ABILITY");
-        JsonArray cards = new JsonArray();
-        cur.getHand().subList(0, cur.getHandCount() / 2).forEach(card -> cards.add(card.toCode()));
-        action.add("cards", cards);
+        action.add("cards", new JsonArray());
         gc.handleAbilityAction(cur, action.toString());
         assertTrue(cur.isAbilityUsed());
         assertSame(cur, gc.getCurrentPlayer()); // 能力を使っても手番は続く
         gc.handleAbilityAction(cur, action.toString());
         assertTrue(types(comms.get(cur.getUserName())).contains("ERROR"));
-        // 親がパス → 全員パスして場が流れると能力の使用状態がリセットされる
+        gc.handlePass(cur);
+        assertSame(cur, gc.getCurrentPlayer());
+        assertTrue(gc.getGame().getField().isEmpty());
+        assertFalse(gc.getGame().getPhase().hasPassed(cur));
+        Card played = cur.getHand().stream()
+                .filter(card -> !card.isJoker() && !List.of(7, 8, 10).contains(card.getNumber()))
+                .findFirst().orElseThrow();
+        assertTrue(gc.handlePlay(cur, List.of(played)));
+        assertFalse(gc.getGame().getField().isEmpty());
+        // 他の全員がパスして場が流れると能力の使用状態がリセットされる
         for (int i = 0; i < 4 && cur.isAbilityUsed(); i++) {
             gc.handlePass(gc.getCurrentPlayer());
         }
         assertFalse(cur.isAbilityUsed());
-        while (gc.getCurrentPlayer() != cur) {
-            gc.handlePass(gc.getCurrentPlayer());
-        }
-        JsonArray newCards = new JsonArray();
-        cur.getHand().subList(0, cur.getHandCount() / 2).forEach(card -> newCards.add(card.toCode()));
-        action.add("cards", newCards);
+        assertSame(cur, gc.getCurrentPlayer());
+        assertTrue(gc.getGame().getField().isEmpty());
         gc.handleAbilityAction(cur, action.toString());
         assertTrue(cur.isAbilityUsed());
     }
